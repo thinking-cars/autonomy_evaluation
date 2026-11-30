@@ -1,7 +1,7 @@
 # Copyright Thinking Cars GmbH
 # SPDX-License-Identifier: Apache-2.0
 
-"""Metrics of the 3D object detection, following the nuScenes detection benchmark.
+"""Metrics of the 3D object detection.
 
 Every metric compares the ``prediction`` object list of a detector with the
 ``label`` object list of a dataset, optionally with the ``label_meta_info``
@@ -14,8 +14,8 @@ published next to the labels, and builds on the matching of
   and their means.
 - ``ate``, ``ase``, ``aoe``, ``ave``: the translation, scale, orientation and
   velocity errors of the true positives at the TP metric threshold.
-- ``detection_score``: the mAP and the available mean TP errors combined with
-  the NDS formula of nuScenes.
+- ``detection_score``: the mAP and the available mean TP errors combined into
+  a single score between 0 and 1.
 
 The evaluated classes and the numbers of objects per class are shared by all
 metrics through the internal ``objects`` metric.
@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from autonomy_datasets_msgs.msg import ObjectListMetaInfo
-from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, REFERENCE, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, REFERENCE, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.perception.object_detection.matching import (
     CLASS_SEPARATOR,
     evaluated_classes,
@@ -162,6 +162,8 @@ class NumLabels(_DetectionMetric):
     """Number of positive labels, in total and per evaluated class with labels or predictions."""
 
     NAME = "num_labels"
+    LABEL = "Labels"
+    DESCRIPTION = "Number of positive labels, i.e. without don't-care labels."
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the number of positive labels.
@@ -185,6 +187,8 @@ class NumPredictions(_DetectionMetric):
     """Number of predictions of an evaluated class, in total and per evaluated class with labels or predictions."""
 
     NAME = "num_predictions"
+    LABEL = "Predictions"
+    DESCRIPTION = "Number of predictions of an evaluated class."
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the number of predictions.
@@ -212,10 +216,28 @@ class AveragePrecision(_DetectionMetric):
     """
 
     NAME = "ap"
+    LABEL = "mAP"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Mean average precision over all match distance thresholds and all evaluated classes with labels."
+    SUMMARY = True
 
     def default_config(self) -> Dict[str, Any]:
-        """Match at 0.5, 1, 2 and 4 m, and integrate precisions above 0.1, following nuScenes."""
+        """Match at 0.5, 1, 2 and 4 m, and integrate precisions above 0.1."""
         return {"matching_thresholds": [0.5, 1.0, 2.0, 4.0], "min_precision": 0.1}
+
+    def values(self) -> ValueTree:
+        """Describe the mAP of each configured matching threshold."""
+        return {
+            f"dist_{threshold}": {
+                "_value_": Value(
+                    f"mAP @ {threshold:g} m",
+                    higher_is_better=True,
+                    description=f"Mean average precision over the evaluated classes with labels at a maximum match "
+                    f"distance of {threshold:g} m.",
+                )
+            }
+            for threshold in self.config["matching_thresholds"]
+        }
 
     def compute_sample(self, sample: Sample) -> Dict[float, List[Dict[str, Any]]]:
         """Match the predictions of a sample to its labels at every threshold.
@@ -290,6 +312,9 @@ class _TPError(_DetectionMetric):
     values.
     """
 
+    HIGHER_IS_BETTER = False
+    SUMMARY = True
+
     def compute_sample(self, sample: Sample) -> List[Dict[str, Any]]:
         """Match the predictions of a sample to its labels at the TP metric threshold.
 
@@ -353,18 +378,28 @@ class TranslationError(_TPError):
     """Average translation error (ATE): BEV Euclidean distance in meters between a true positive and its label."""
 
     NAME = "ate"
+    LABEL = "mATE"
+    UNIT = "m"
+    DESCRIPTION = (
+        "Average translation error: BEV Euclidean distance between a true positive and its label, mean over the classes."
+    )
 
 
 class ScaleError(_TPError):
     """Average scale error (ASE): ``1 - IoU`` between a true positive and its label after aligning centers and orientation."""
 
     NAME = "ase"
+    LABEL = "mASE"
+    DESCRIPTION = "Average scale error: 1 - IoU after aligning centers and orientation, mean over the classes."
 
 
 class OrientationError(_TPError):
     """Average orientation error (AOE): smallest yaw angle difference in radians between a true positive and its label."""
 
     NAME = "aoe"
+    LABEL = "mAOE"
+    UNIT = "rad"
+    DESCRIPTION = "Average orientation error: smallest yaw angle difference to the label, mean over the classes."
 
 
 class VelocityError(_TPError):
@@ -377,6 +412,9 @@ class VelocityError(_TPError):
     """
 
     NAME = "ave"
+    LABEL = "mAVE"
+    UNIT = "m/s"
+    DESCRIPTION = "Average velocity error against the labels with velocity, mean over the classes; null if no label has one."
 
     def _class_error(
         self, entries: List[Dict[str, Any]], num_labels: int, num_velocity_labels: int, aggregation: Aggregation
@@ -390,9 +428,15 @@ class VelocityError(_TPError):
 
 
 class DetectionScore(_DetectionMetric):
-    """Detection score combining the mAP and the available mean TP errors with the NDS formula of nuScenes.
+    """Detection score summarizing the 3D object detection in a single value between 0 and 1.
 
-    ::
+    The mAP rates how well objects are found, i.e. how many labels are
+    detected at how few false positives. The mean TP errors rate how
+    accurately the found objects are estimated: their position (ATE, meters),
+    size (ASE, 1 - IoU of the aligned boxes), heading (AOE, radians) and
+    velocity (AVE, m/s). Each mean TP error is turned into a score of
+    ``max(1 - m{metric}, 0)``, i.e. 1 without error and 0 at an error of 1 or
+    more, and the score is the weighted mean of the mAP and these TP scores::
 
         detection_score = (map_weight·mAP + Σ max(1 - m{metric}, 0)) / (map_weight + number of TP metrics)
 
@@ -405,9 +449,17 @@ class DetectionScore(_DetectionMetric):
     """
 
     NAME = "detection_score"
+    LABEL = "Detection score"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = (
+        "Single value between 0 and 1 rating both how well objects are found (mAP) and how accurately their "
+        "position, size, heading and velocity are estimated (mean TP errors): "
+        "(5·mAP + Σ max(1 - mTP, 0)) / (5 + number of available TP errors)."
+    )
+    SUMMARY = True
 
     def default_config(self) -> Dict[str, Any]:
-        """Weight the mAP 5, following the NDS of nuScenes."""
+        """Weight the mAP 5, i.e. more than all TP metrics together."""
         return {"map_weight": 5.0}
 
     def requires(self) -> Tuple[str, ...]:
