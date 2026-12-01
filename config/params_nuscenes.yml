@@ -9,5 +9,5 @@
     include_topics: ["tf*", "ego_data", "lidar_01", "object_list"]
     exclude_topics: []
 
-    publish_lanelet2_map: false
+    publish_lanelet2_map: true
     nuscenes_lanelet2_lane_width: 3.0

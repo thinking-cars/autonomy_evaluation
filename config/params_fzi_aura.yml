@@ -18,6 +18,6 @@
     include_topics: ["tf*", "ego_data", "lidar_01", "object_list"]
     exclude_topics: []
 
-    publish_lanelet2_map: false  # generated from OpenStreetMap; requires internet access
+    publish_lanelet2_map: true  # generated from OpenStreetMap; requires internet access
     fzi_aura_lanelet2_lane_width: 3.5
     fzi_aura_overpass_url: https://overpass-api.de/api/interpreter
