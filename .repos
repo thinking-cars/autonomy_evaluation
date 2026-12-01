@@ -6,7 +6,7 @@ repositories:
   autonomy_datasets:
     type: git
     url: https://github.com/thinking-cars/autonomy_datasets.git
-    version: main
+    version: v1.8.0
   perception_interfaces:
     type: git
     url: https://github.com/ika-rwth-aachen/perception_interfaces.git

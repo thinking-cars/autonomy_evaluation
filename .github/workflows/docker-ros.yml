@@ -29,6 +29,14 @@ jobs:
           enable-recursive-vcs-import: false
         env:
           TARGET_CMAKE_ARGS: -DCMAKE_EXPORT_COMPILE_COMMANDS=1
+      - name: Label the run image with the description of its evaluations
+        env:
+          RUN_IMAGE: ${{ steps.docker-ros.outputs.run-image }}
+        run: |
+          description=$(docker run --rm "$RUN_IMAGE" ros2 run autonomy_evaluation describe --compact)
+          # a plain image without attestations, whose configuration readers of the label find directly
+          echo "FROM $RUN_IMAGE" | docker buildx build --push --provenance=false --sbom=false --platform linux/amd64 \
+            --label "de.thinking-cars.autonomy-evaluation.description=$description" --tag "$RUN_IMAGE" -
       - name: Run tests
         run: |
           docker run --rm -u root:root \

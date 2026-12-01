@@ -34,7 +34,7 @@ from std_srvs.srv import Trigger
 _TOPICS = ["prediction", "label", "label_meta_info"]
 
 # stamps of the last sample of a scene and of the first samples of the scene the dataset continues
-# with, which nuScenes recorded years earlier
+# with, which the dataset recorded years earlier
 _PREVIOUS_SCENE = (1537853053, 397270000)
 _NEXT_SCENE = [(1531885320, 49418000), (1531885320, 548742000), (1531885321, 48634000)]
 

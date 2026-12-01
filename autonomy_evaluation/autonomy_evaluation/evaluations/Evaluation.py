@@ -106,10 +106,15 @@ class Evaluation(ABC):
     #: the detection score of a detection; ``None`` for an evaluation without a single overall value.
     HEADLINE_METRIC: Optional[str] = None
 
+    #: Name of the evaluation for those who show its results, e.g. ``3D Object Detection``; derived from its name if
+    #: empty.
+    TITLE: str = ""
+
     def __init__(self, name: str, description: str = "") -> None:
         """Initialize an evaluation definition and empty result store."""
         self.name: str = name
         self.description: str = description
+        self.title: str = self.TITLE or name.replace("_", " ").capitalize()
         self.version = self.VERSION
         self.release_notes = self.RELEASE_NOTES
         # Transforms between the frames of the messages, set by the node; None while no transform is available

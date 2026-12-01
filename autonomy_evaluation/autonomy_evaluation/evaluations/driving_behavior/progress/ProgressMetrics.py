@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from autonomy_evaluation.evaluations.driving_behavior.states import ego_inputs, ego_state
-from autonomy_evaluation.evaluations.Metric import Aggregation, CONTEXT, Input, Metric, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, CONTEXT, Input, Metric, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.sampling import sampling_period
 from autonomy_evaluation.utils.PlanarUtils import PlanarUtils
 from autonomy_evaluation.utils.TfUtils import TfUtils
@@ -51,6 +51,20 @@ class DistanceDriven(Metric):
     """
 
     NAME = "distance"
+    LABEL = "Distance driven"
+    UNIT = "m"
+    DESCRIPTION = "Distance the ego vehicle drives, the length of the path through its positions over each sequence."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the mean speed and the standstill."""
+        return {
+            "mean_speed": Value("Mean speed", "m/s", None, "Distance driven over the duration of the sequences.", True),
+            "standstill_time": Value("Standstill time", "s", None, "Time the ego vehicle stands still."),
+            "standstill_share": Value(
+                "Standstill share", None, None, "Share of the samples with velocity at which the ego vehicle stands still."
+            ),
+        }
 
     def inputs(self) -> Dict[str, Input]:
         """Read the ego vehicle."""
@@ -128,6 +142,25 @@ class RouteProgress(Metric):
     """
 
     NAME = "route"
+    LABEL = "Route completion"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Completion of the routes whose destination is known, averaged over them, null without such a route."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the progress along the routes, the goals reached and the distance from the route."""
+        return {
+            "distance": Value("Route progress", "m", True, "Progress along the routes, summed over them."),
+            "remaining_distance": Value(
+                "Remaining distance", "m", False, "Distance remaining to the known destinations, summed over the routes."
+            ),
+            "goals_reached": Value("Goals reached", None, True, "Number of routes whose destination the ego vehicle reached."),
+            "num_routes": Value("Routes", None, None, "Number of routes."),
+            "max_lateral_distance": Value(
+                "Max. distance from the route", "m", False, "Largest distance of the ego vehicle from the path of its route."
+            ),
+            "coverage": Value("Route coverage", None, None, "Share of the samples with route."),
+        }
 
     def __init__(self) -> None:
         """Start without route path, which is derived once per route message."""
