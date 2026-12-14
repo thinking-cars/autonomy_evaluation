@@ -35,7 +35,30 @@ var NAVTREE =
     [ "📝 Documentation", "index.html#autotoc_md7", null ],
     [ "⚖️ Licensing", "index.html#autotoc_md8", null ],
     [ "🙏 Acknowledgements", "index.html#autotoc_md9", null ],
-    [ "Implementation Details", "md_docs_2IMPLEMENTATION.html", null ]
+    [ "Implementation Details", "md_docs_2IMPLEMENTATION.html", [
+      [ "Perception", "md_docs_2IMPLEMENTATION.html#autotoc_md11", [
+        [ "3D Object Detection", "md_docs_2IMPLEMENTATION.html#autotoc_md12", [
+          [ "Deviations from the nuScenes reference", "md_docs_2IMPLEMENTATION.html#autotoc_md13", null ],
+          [ "Configuration", "md_docs_2IMPLEMENTATION.html#autotoc_md14", null ]
+        ] ]
+      ] ],
+      [ "Planning", "md_docs_2IMPLEMENTATION.html#autotoc_md15", [
+        [ "Trajectory Deviation", "md_docs_2IMPLEMENTATION.html#autotoc_md16", [
+          [ "Configuration", "md_docs_2IMPLEMENTATION.html#autotoc_md17", null ]
+        ] ]
+      ] ],
+      [ "Driving Behavior", "md_docs_2IMPLEMENTATION.html#autotoc_md18", [
+        [ "Criticality", "md_docs_2IMPLEMENTATION.html#autotoc_md19", null ],
+        [ "Rule Compliance", "md_docs_2IMPLEMENTATION.html#autotoc_md20", null ],
+        [ "Progress", "md_docs_2IMPLEMENTATION.html#autotoc_md21", null ],
+        [ "Comfort", "md_docs_2IMPLEMENTATION.html#autotoc_md22", null ]
+      ] ],
+      [ "Adding more Evaluations", "md_docs_2IMPLEMENTATION.html#autotoc_md23", [
+        [ "Configuration", "md_docs_2IMPLEMENTATION.html#autotoc_md24", null ],
+        [ "Limits", "md_docs_2IMPLEMENTATION.html#autotoc_md25", null ],
+        [ "Sequences of samples", "md_docs_2IMPLEMENTATION.html#autotoc_md26", null ]
+      ] ]
+    ] ]
   ] ]
 ];
 

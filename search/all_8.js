@@ -1,4 +1,5 @@
 var searchData=
 [
-  ['more_20evaluations_0',['Adding more Evaluations',['../md_docs_2IMPLEMENTATION.html#autotoc_md13',1,'']]]
+  ['licensing_0',['⚖️ Licensing',['../index.html#autotoc_md8',1,'']]],
+  ['limits_1',['Limits',['../md_docs_2IMPLEMENTATION.html#autotoc_md25',1,'']]]
 ];

@@ -28,7 +28,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">autonomy_evaluation<span id="projectnumber">&#160;v2.0.0</span>
+   <div id="projectname">autonomy_evaluation<span id="projectnumber">&#160;v2.1.0</span>
    </div>
   </td>
  </tr>
@@ -107,7 +107,7 @@ $(function(){initNavTree('index.html',''); initResizable(true); });
 <blockquote class="doxtable">
 <p>&zwj;This repository is part of the <b>Autonomy.Benchmarks</b> suite of the <b>Autonomy.Hub Ecosystem</b> </p>
 </blockquote>
-<p>Within the Autonomy.Benchmarks suite, <b>Autonomy.Evaluation</b> generates the metrics-based evidence for benchmarking automated driving deployments. It evaluates arbitrary ROS systems under test, either from their own topics alone, e.g. a closed-loop planner by its time to collision, or against ground truth, e.g. a perception algorithm against the labels of a dataset replayed by <a href="https://github.com/thinking-cars/autonomy_datasets">Autonomy.Datasets</a>, and reports the resulting metrics per scene and over all evaluated samples:</p>
+<p>Within the Autonomy.Benchmarks suite, <b>Autonomy.Evaluation</b> generates the metrics-based evidence for benchmarking automated driving deployments. It evaluates arbitrary ROS systems under test, either from their own topics alone, e.g. an automated driving stack in a closed-loop simulation by its time to collision, or against ground truth, e.g. a perception algorithm against the labels of a dataset replayed by <a href="https://github.com/thinking-cars/autonomy_datasets">Autonomy.Datasets</a>, and reports the resulting metrics per scene and over all evaluated samples:</p>
 <ul>
 <li>🔄 <b>Unified ROS 2 Interface</b>: Evaluate any ROS system under test, on datasets, in simulation or live, using the benefits of the ROS 2 ecosystem</li>
 <li>🧩 <b>Pluggable Evaluations</b>: Select an evaluation by name, or bring your own from another package, reading any topics as inputs and, where needed, ground truth</li>
@@ -118,16 +118,20 @@ $(function(){initNavTree('index.html',''); initResizable(true); });
 </ul>
 <h1><a class="anchor" id="autotoc_md1"></a>
 Supported Evaluations</h1>
-<p>This repository supports evaluations of various automated driving tasks.</p>
+<p>This repository supports evaluations of various automated driving tasks, organized in three levels: an area of automated driving, i.e. perception, planning or driving behavior, its evaluations, and their metrics, e.g. <code>perception</code> → <code>object_detection_3d</code> → <code>ap</code>, or <code>driving_behavior</code> → <code>criticality</code> → <code>ttc</code>.</p>
 <p>Detailed metric definitions and computation notes are documented in <a class="el" href="md_docs_2IMPLEMENTATION.html">docs/IMPLEMENTATION.md</a>.</p>
 <blockquote class="doxtable">
 <p>&zwj;<a href="docs/IMPLEMENTATION.md#adding-more-evaluations"><b>Contributions</b></a> adding more evaluations are welcome </p>
 </blockquote>
 <table class="markdownTable">
 <tr class="markdownTableHead">
-<th class="markdownTableHeadNone">Evaluation   </th><th class="markdownTableHeadNone">Datasets   </th><th class="markdownTableHeadNone">Task   </th><th class="markdownTableHeadNone">Preview    </th></tr>
+<th class="markdownTableHeadNone">Area   </th><th class="markdownTableHeadNone">Evaluation   </th><th class="markdownTableHeadNone">Datasets   </th><th class="markdownTableHeadNone">Task   </th><th class="markdownTableHeadNone">Preview    </th></tr>
 <tr class="markdownTableRowOdd">
-<td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#3d-object-detection"><b>3D Object Detection</b></a>   </td><td class="markdownTableBodyNone">All <a href="https://github.com/thinking-cars/autonomy_datasets">Autonomy.Datasets</a> with 3D object labels   </td><td class="markdownTableBodyNone">3D bounding box detection on the classes of <code>perception_msgs/ObjectClassification</code>   </td><td class="markdownTableBodyNone"><img src="./docs/assets/3d-object-detection.png" alt="Rviz Screenshot 3D Object Detection evaluation" class="inline"/>   </td></tr>
+<td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#perception"><b>Perception</b></a>   </td><td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#3d-object-detection"><b>3D Object Detection</b></a>   </td><td class="markdownTableBodyNone">All <a href="https://github.com/thinking-cars/autonomy_datasets">Autonomy.Datasets</a> with 3D object labels   </td><td class="markdownTableBodyNone">3D bounding box detection on the classes of <code>perception_msgs/ObjectClassification</code>   </td><td class="markdownTableBodyNone"><img src="./docs/assets/3d-object-detection.png" alt="Rviz Screenshot 3D Object Detection evaluation" class="inline"/>    </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#planning"><b>Planning</b></a>   </td><td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#trajectory-deviation"><b>Trajectory Deviation</b></a>   </td><td class="markdownTableBodyNone">Systems publishing <code>perception_msgs/EgoData</code> with planned trajectories or <code>trajectory_planning_msgs/Trajectory</code>, live or replayed   </td><td class="markdownTableBodyNone">Deviation of an evaluated trajectory, planned or driven, from a reference trajectory: controller against plan, planner against ground truth, or two planners against each other; and consistency of consecutive plans   </td><td class="markdownTableBodyNone"></td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#driving-behavior"><b>Driving Behavior</b></a>   </td><td class="markdownTableBodyNone"><a href="docs/IMPLEMENTATION.md#criticality"><b>Criticality</b></a>, <a href="docs/IMPLEMENTATION.md#rule-compliance"><b>Rule Compliance</b></a>, <a href="docs/IMPLEMENTATION.md#progress"><b>Progress</b></a>, <a href="docs/IMPLEMENTATION.md#comfort"><b>Comfort</b></a>   </td><td class="markdownTableBodyNone">Closed-loop simulations publishing <code>perception_msgs/EgoData</code> and <code>perception_msgs/ObjectList</code>, optionally with a Lanelet2 map, recorded and replayed by <a href="https://github.com/thinking-cars/autonomy_datasets">Autonomy.Datasets</a> or live   </td><td class="markdownTableBodyNone">Driving behavior of the ego vehicle a system under test drives: criticality (collisions, TTC, THW, PET), rule compliance (drivable area, driving direction, speed limit), progress (distance driven, standstill, completion of the planned route) and comfort (acceleration, jerk, yaw rate)   </td><td class="markdownTableBodyNone"></td></tr>
 </table>
 <p><b>🚀 <a href="#-quick-start">Quick Start</a></b> • <b>💻 <a href="#-development">Development</a></b> • <b>📝 <a href="#-documentation">Documentation</a></b> </p>
 <h1><a class="anchor" id="autotoc_md2"></a>

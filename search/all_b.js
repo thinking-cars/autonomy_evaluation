@@ -1,4 +1,5 @@
 var searchData=
 [
-  ['quick_20start_0',['🚀 Quick Start',['../index.html#autotoc_md2',1,'']]]
+  ['object_20detection_0',['3D Object Detection',['../md_docs_2IMPLEMENTATION.html#autotoc_md12',1,'']]],
+  ['of_20samples_1',['Sequences of samples',['../md_docs_2IMPLEMENTATION.html#autotoc_md26',1,'']]]
 ];

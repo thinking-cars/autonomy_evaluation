@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['💻_20development_0',['💻 Development',['../index.html#autotoc_md3',1,'']]]
+  ['up_20development_20environment_0',['Set up Development Environment',['../index.html#autotoc_md4',1,'']]]
 ];
