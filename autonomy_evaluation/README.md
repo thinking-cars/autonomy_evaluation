@@ -1,5 +1,28 @@
 # `autonomy_evaluation`
 
+Dataset driving-behavior evaluation supports atomic sample packets from
+`autonomy_datasets` via `sample_topic` (default `auto`: derive `~/samples` from the
+request service for recorded driving behavior; other pipelines retain topic mode).
+Packets carry the original sample/scene identity and messages. Each evaluation
+checks its own required inputs and `<evaluation>.max_skew` (default `0.0` seconds),
+the full max-minus-min header time across its relevant non-static inputs. Comfort
+does not depend on object availability. Missing required inputs, multiple messages
+for an input or excessive skew skip only that evaluation, counted in
+`num_skipped_samples` and `skip_reasons`. Rule compliance requires the map; without
+one it skips rather than stopping the other evaluations. Configure dataset topic
+selection as `latest` for this scalar-input path. A fully skipped packet still
+completes one dataset request slot.
+
+Set `sample_topic` explicitly for packet-based external playback, or to an empty
+string for legacy raw topics and systems under test whose outputs are not in the
+dataset packet. External raw topics are synchronized per evaluation. The existing
+`sync_tolerance` is retained for compatibility with the legacy matcher; packet
+membership does not use it. Configuration files can set different `max_skew`
+values, e.g. a tight Ego/Object limit for criticality and a larger Ego/Route limit
+for progress. Source header stamps are preserved and evaluated-input timestamps
+are used for derivatives. Packet transport is `std_msgs/String` JSON with base64
+CDR payloads; avoid including unnecessary sensor topics.
+
 Metrics-based evaluation of automated driving modules, generating the evidence for benchmarking automated driving deployments
 
 `autonomy_evaluation` is the part of the **Autonomy.Benchmarks** suite that turns the output of a system under test into

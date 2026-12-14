@@ -690,6 +690,7 @@ class TestConfigureEvaluation:
             "configurable.limits",
             "configurable.max_jump_speed",
             "configurable.max_sample_interval",
+            "configurable.max_skew",
             "configurable.metrics",
             "configurable.warm_up",
         ]
@@ -735,10 +736,11 @@ class TestStaticInputs:
         assert node.static_input_sources == {}
         assert AutonomyEvaluation.static_messages(node) == {"map": None}
 
-    def test_required_map_needs_a_map_server(self):
-        """A metric that needs a map cannot be computed without one."""
-        with pytest.raises(SystemExit):
-            AutonomyEvaluation.setup_static_inputs(self._node(map_server=""), {"map": Input(Lanelet2Map, CONTEXT, static=True)})
+    def test_required_map_is_unavailable_without_stopping_other_evaluations(self):
+        """Per-evaluation input validation skips the map-dependent evaluation only."""
+        node = self._node(map_server="")
+        AutonomyEvaluation.setup_static_inputs(node, {"map": Input(Lanelet2Map, CONTEXT, static=True)})
+        assert AutonomyEvaluation.static_messages(node) == {"map": None}
 
     def test_rejects_a_static_input_the_node_cannot_provide(self):
         """The node provides maps only."""

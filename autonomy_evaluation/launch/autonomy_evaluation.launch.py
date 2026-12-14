@@ -87,6 +87,7 @@ def launch_node(context: LaunchContext, remappings: list) -> list[Node]:
             {"evaluation": LaunchConfiguration("evaluation")},
             {"visualize": ParameterValue(LaunchConfiguration("visualize"), value_type=bool)},
             {"sample_source": LaunchConfiguration("sample_source")},
+            {"sample_topic": ParameterValue(LaunchConfiguration("sample_topic"), value_type=str)},
             {"shutdown_completes": ParameterValue(LaunchConfiguration("shutdown_completes"), value_type=bool)},
             {"sync_tolerance": ParameterValue(LaunchConfiguration("sync_tolerance"), value_type=float)},
             {"samples_per_request": ParameterValue(LaunchConfiguration("samples_per_request"), value_type=int)},
@@ -184,6 +185,12 @@ def generate_launch_description():
             "evaluates the samples published by others, e.g. by a simulation or the playback panel in RViz",
         ),
         DeclareLaunchArgument(
+            "sample_topic",
+            default_value="auto",
+            description="atomic sample packet topic; auto derives it for recorded driving behavior; "
+            "empty enables legacy raw topic synchronization",
+        ),
+        DeclareLaunchArgument(
             "shutdown_completes",
             default_value="false",
             choices=["true", "false"],
@@ -193,7 +200,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "sync_tolerance",
             default_value="0.0",
-            description="seconds by which the stamps of the messages of a sample may differ (0 matches exact stamps only)",
+            description="legacy raw-topic matching tolerance; use <evaluation>.max_skew to check packet input timestamps",
         ),
         DeclareLaunchArgument(
             "samples_per_request",

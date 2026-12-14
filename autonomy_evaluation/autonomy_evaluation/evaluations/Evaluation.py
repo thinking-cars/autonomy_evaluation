@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from autonomy_evaluation.evaluations.limits import check_limits, Limit, parse_limits
@@ -41,6 +43,8 @@ from tf2_ros import BufferInterface
 
 #: Configuration every evaluation has, with its default values.
 _BASE_CONFIG: Dict[str, Any] = {
+    # Maximum difference between relevant input header stamps within an explicitly identified sample.
+    "max_skew": 0.0,
     # seconds between two consecutive samples beyond which they belong to different sequences (see sampling.py)
     "max_sample_interval": 1.0,
     # speed in m/s beyond which the position of the samples jumps, e.g. a teleport, starting a new sequence (see sampling.py)
@@ -222,6 +226,8 @@ class Evaluation(ABC):
 
         The configuration holds:
 
+        * ``max_skew``: maximum difference of input header stamps within a sample
+          in seconds (default ``0.0``), checked independently by the node for each evaluation,
         * ``max_sample_interval``: seconds between two consecutive samples
           beyond which they belong to different sequences (default ``1.0``),
         * ``max_jump_speed``: speed in m/s beyond which the position of the
@@ -293,6 +299,9 @@ class Evaluation(ABC):
                 metric or itself.
         """
         effective = _merged(self.config_defaults(), config or {}, f"Evaluation '{self.name}'")
+        skew = effective["max_skew"]
+        if isinstance(skew, bool) or not isinstance(skew, (float, int)) or not math.isfinite(skew) or skew < 0:
+            raise ValueError("max_skew must be a finite nonnegative number")
         selected = self._resolve_selection(effective[_METRICS_KEY])
         computed = self._with_requirements(selected)
         for name, metric in self.available_metrics().items():
@@ -747,7 +756,8 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     """Merge the inputs of evaluations that run together, i.e. that are evaluated on the same samples.
 
     Evaluations that run together read an input of the same name from the same
-    topic, so they have to declare it alike.
+    topic, so their transport types and roles must agree. Whether the input is
+    required is local to each evaluation; the shared declaration is required if any requires it.
 
     Args:
         evaluations: Evaluations that run together.
@@ -766,12 +776,15 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     declared_by: Dict[str, str] = {}
     for evaluation in evaluations:
         for name, declared in (evaluation.available_inputs() if available else evaluation.inputs()).items():
-            if name in inputs and inputs[name] != declared:
+            if name in inputs and replace(inputs[name], optional=False) != replace(declared, optional=False):
                 raise ValueError(
                     f"Evaluation '{declared_by[name]}' reads input '{name}' as {inputs[name]} and evaluation "
                     f"'{evaluation.name}' as {declared}, so they cannot run together"
                 )
-            inputs.setdefault(name, declared)
+            if name not in inputs:
+                inputs[name] = declared
+            else:
+                inputs[name] = replace(declared, optional=inputs[name].optional and declared.optional)
             declared_by.setdefault(name, evaluation.name)
     return inputs
 
