@@ -12,11 +12,12 @@ from typing import Any, Callable, Collection, Optional, Sequence, Union
 
 import rclpy
 import rclpy.exceptions
+from autonomy_datasets_msgs.msg import SampleInfo
 from autonomy_datasets_msgs.srv import RequestSamples
 from autonomy_evaluation.evaluations import Evaluation, Input, load_evaluations, merged_inputs, ROLES
 from autonomy_evaluation.evaluations.Evaluation import CONFIG_SEPARATOR, flatten_config, unflatten_config
 from autonomy_evaluation.lanelet2_map_client import Lanelet2MapClient
-from autonomy_evaluation.sample_packets import decode_sample_packet, restore_transforms, validate_sample
+from autonomy_evaluation.sample_info import sample_inputs, SampleInfoMatcher, validate_sample
 from autonomy_evaluation.utils.Lanelet2Map import Lanelet2Map
 from rcl_interfaces.msg import FloatingPointRange, IntegerRange, ParameterDescriptor, SetParametersResult
 from rclpy.clock import Clock, ClockType
@@ -28,7 +29,6 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.subscription import Subscription
 from rclpy.task import Future
 from rclpy.timer import Timer
-from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
@@ -261,12 +261,12 @@ class AutonomyEvaluation(Node):
             )
             raise SystemExit(1)
         self.requests_samples = self.sample_source == SAMPLE_SOURCE_DATASET
-        self.sample_topic = self.declare_and_load_parameter(
-            name="sample_topic",
-            param_type=rclpy.Parameter.Type.STRING,
-            description="atomic sample packet topic; 'auto' derives it for recorded driving behavior; "
-            "empty uses legacy topic synchronization",
-            default="auto",
+        self.sample_info = self.declare_and_load_parameter(
+            name="sample_info",
+            param_type=rclpy.Parameter.Type.BOOL,
+            description="assemble the samples from the messages the dataset lists in its sample info instead of matching "
+            "them by their stamp, e.g. of recorded drives whose messages keep their original, differing stamps",
+            default=False,
             add_to_auto_reconfigurable_params=False,
             read_only=True,
         )
@@ -460,22 +460,16 @@ class AutonomyEvaluation(Node):
         except ValueError as exception:
             self.get_logger().fatal(f"{exception}, exiting")
             raise SystemExit(1)
-        if self.sample_topic == "auto":
-            service = self.resolve_service_name("~/request_samples")
-            recorded_driving = self.requests_samples and all(h.AREA == "driving_behavior" for h in evaluation_handlers)
-            self.sample_topic = service.rpartition("/")[0] + "/samples" if recorded_driving else ""
         # static inputs are no topics, but context the node passes with every sample, e.g. the map
         inputs = {name: declared for name, declared in declared_inputs.items() if not declared.static}
-        self.packet_inputs = declared_inputs
         self.evaluation_input_definitions = {handler.name: handler.inputs() for handler in evaluation_handlers}
-        self.received_packet_ids = set()
         self.setup_static_inputs({name: declared for name, declared in declared_inputs.items() if declared.static})
 
         # provide the evaluation with the transforms between the frames of its messages, e.g. to
         # compare objects given in different frames; the buffer follows the node clock, so that it
         # is cleared when the simulation clock jumps back to a scene recorded earlier
-        self.tf_buffer = Buffer() if self.sample_topic else Buffer(node=self)
-        self.tf_listener = None if self.sample_topic else TransformListener(self.tf_buffer, self)
+        self.tf_buffer = Buffer(node=self)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
         for evaluation_handler in evaluation_handlers:
             evaluation_handler.tf_buffer = self.tf_buffer
 
@@ -493,7 +487,7 @@ class AutonomyEvaluation(Node):
             expects_message=self.is_published,
         )
         self.evaluation_synchronizers = {}
-        if not self.requests_samples and not self.sample_topic:
+        if not self.requests_samples and not self.sample_info:
             for handler in evaluation_handlers:
                 declared = {name: spec for name, spec in handler.inputs().items() if spec.synchronized}
                 self.evaluation_synchronizers[handler.name] = SampleSynchronizer(
@@ -509,8 +503,6 @@ class AutonomyEvaluation(Node):
         input_topics = {}
         for name, declared in inputs.items():
             input_topics[name] = self.resolve_topic_name(self.input_topic(name, derived_topics))
-            if self.sample_topic:
-                continue
             self.data_subscriptions[name] = self.create_subscription(
                 declared.msg_type,
                 self.input_topic(name, derived_topics),
@@ -522,8 +514,11 @@ class AutonomyEvaluation(Node):
                     depth=10,
                 ),
             )
+        # the dataset lists the messages of each sample in its sample info, next to its service to request samples
+        self.sample_info_matcher = (
+            SampleInfoMatcher({name: input_topics[name] for name in synchronized}) if self.sample_info else None
+        )
         input_topics.update(self.static_input_sources)
-        self.packet_input_topics = input_topics
         for evaluation_handler in evaluation_handlers:
             evaluation_handler.input_topics = input_topics
         for role in ROLES:
@@ -590,8 +585,20 @@ class AutonomyEvaluation(Node):
         self.num_recorded_samples = {evaluation.name: 0 for evaluation in evaluation_handlers}
         self.num_skipped_samples = {evaluation.name: 0 for evaluation in evaluation_handlers}
         self.skip_reasons = {evaluation.name: {} for evaluation in evaluation_handlers}
-        self.sample_packet_subscription = (
-            self.create_subscription(String, self.sample_topic, self.receive_sample_packet, 10) if self.sample_topic else None
+        self.sample_info_subscription = (
+            self.create_subscription(
+                SampleInfo,
+                self.resolve_service_name("~/request_samples").rpartition("/")[0] + "/sample_info",
+                self.receive_sample_info,
+                qos_profile=QoSProfile(
+                    reliability=ReliabilityPolicy.RELIABLE,
+                    durability=DurabilityPolicy.VOLATILE,
+                    history=HistoryPolicy.KEEP_LAST,
+                    depth=10,
+                ),
+            )
+            if self.sample_info
+            else None
         )
 
         # Whoever publishes the samples may end the evaluation, e.g. a closed-loop simulation at the
@@ -734,8 +741,8 @@ class AutonomyEvaluation(Node):
         prefix = f"{evaluation.name}{CONFIG_SEPARATOR}"
         configured = {}
         for name, default in flatten_config(evaluation.config_defaults(), prefix).items():
-            if name == prefix + "max_skew" and getattr(self, "sync_tolerance", 0.0):
-                default = self.sync_tolerance  # backwards-compatible default for the deprecated matcher option
+            if name == prefix + "max_skew" and self.sync_tolerance:
+                default = self.sync_tolerance  # the stamps of a sample may differ by 'sync_tolerance' unless configured
             param_desc = ParameterDescriptor(
                 description=f"configuration '{name[len(prefix):]}' of evaluation '{evaluation.name}', see its documentation",
                 read_only=True,
@@ -817,9 +824,13 @@ class AutonomyEvaluation(Node):
             )
             return
         if self.dataset_unavailable_since is None:
-            subscription = getattr(self, "sample_packet_subscription", None)
-            if subscription is not None and not subscription.get_publisher_count():
-                return  # do not request the first sample before its packet publisher is discovered
+            if self.sample_info_subscription is not None and not self.sample_info_subscription.get_publisher_count():
+                # older versions of the dataset publish no sample info, see parameter 'sample_info'
+                self.get_logger().warn(
+                    f"Waiting for the sample info '{self.sample_info_subscription.topic_name}' of the dataset...",
+                    throttle_duration_sec=_SERVICE_WAIT_LOG_INTERVAL_S,
+                )
+                return
             self.request_samples()
 
     def track_dataset_availability(self):
@@ -998,7 +1009,7 @@ class AutonomyEvaluation(Node):
         # samples the evaluation could not evaluate, e.g. without the transform between their frames
         num_skipped_samples = self.num_skipped_samples[name]
         results["num_skipped_samples"] = num_skipped_samples
-        results["skip_reasons"] = getattr(self, "skip_reasons", {}).get(name, {})
+        results["skip_reasons"] = self.skip_reasons[name]
         aggregated_metrics = json.dumps(results["metrics"], indent=2, default=str)
         evaluated_samples = f"{results['num_samples']} evaluated sample(s) of {results['num_scenes']} scene(s)"
         if num_skipped_samples:
@@ -1130,10 +1141,9 @@ class AutonomyEvaluation(Node):
             reason (Exception): why the evaluation cannot evaluate the sample
         """
         self.num_skipped_samples[evaluation.name] += 1
-        if hasattr(self, "skip_reasons"):
-            reasons = self.skip_reasons[evaluation.name]
-            key = str(reason).split(":", 1)[0]
-            reasons[key] = reasons.get(key, 0) + 1
+        reasons = self.skip_reasons[evaluation.name]
+        key = str(reason).split(":", 1)[0]
+        reasons[key] = reasons.get(key, 0) + 1
         self.get_logger().warn(
             f"Evaluation '{evaluation.name}' skips sample '{sample_id}' ({self.num_skipped_samples[evaluation.name]} "
             f"skipped so far): {reason}",
@@ -1204,16 +1214,17 @@ class AutonomyEvaluation(Node):
             name (str): input name the message was received on
             message (Any): received message
         """
+        if self.sample_info_matcher is not None:
+            for sample_info, messages in self.sample_info_matcher.add_message(name, message):
+                self.evaluate_listed_sample(sample_info, messages)
+            return
         header = getattr(message, "header", None)
         if header is not None:
             stamp = (header.stamp.sec, header.stamp.nanosec)
         else:
             stamp = self.get_clock().now().seconds_nanoseconds()
-        if getattr(self, "sample_topic", ""):
-            return  # packet membership is authoritative; original topics remain available to other consumers
-        synchronizers = getattr(self, "evaluation_synchronizers", {})
-        if synchronizers:
-            for synchronizer in synchronizers.values():
+        if self.evaluation_synchronizers:
+            for synchronizer in self.evaluation_synchronizers.values():
                 if name in synchronizer.topics:
                     synchronizer.add(name, message, stamp)
         else:
@@ -1228,38 +1239,27 @@ class AutonomyEvaluation(Node):
         """
         self.latest_messages[name] = message
 
-    def receive_sample_packet(self, message):
-        """Complete exactly one dataset sample, including per-evaluation skips, from one atomic packet."""
-        try:
-            packet, messages, errors = decode_sample_packet(message.data, self.packet_inputs, self.packet_input_topics)
-        except (ValueError, TypeError, KeyError) as error:
-            self.get_logger().error(f"Invalid sample packet: {error}")
-            return
-        identity = (packet["scene_id"], packet["sample_id"])
-        if identity in self.received_packet_ids:
-            return
-        self.received_packet_ids.add(identity)
-        if hasattr(self, "tf_buffer"):
-            try:
-                if packet["scene_id"] != getattr(self, "packet_tf_scene", packet["scene_id"]) or packet["timestamp_ns"] < getattr(
-                    self, "packet_tf_time", packet["timestamp_ns"]
-                ):
-                    self.tf_buffer.clear()
-                self.packet_tf_scene, self.packet_tf_time = packet["scene_id"], packet["timestamp_ns"]
-                restore_transforms(packet, self.tf_buffer)
-            except Exception as error:
-                self.get_logger().warn(f"Cannot restore sample transforms: {error}")
-        self.evaluate_sample(
-            divmod(packet["timestamp_ns"], 1_000_000_000),
-            messages,
-            sample_id=str(packet["sample_id"]),
-            scene_id=packet["scene_id"],
-            errors=errors,
-        )
+    def receive_sample_info(self, sample_info: SampleInfo):
+        """Evaluates the samples a received sample info completes, see parameter 'sample_info'
 
-    def evaluate_sample(
-        self, stamp: Stamp, messages: dict[str, Any], *, sample_id=None, scene_id=None, errors=None, handler=None
-    ):
+        Args:
+            sample_info (SampleInfo): received sample info of the dataset
+        """
+        for completed_info, messages in self.sample_info_matcher.add_sample_info(sample_info):
+            self.evaluate_listed_sample(completed_info, messages)
+
+    def evaluate_listed_sample(self, sample_info: SampleInfo, messages: dict[str, list]):
+        """Evaluates a sample assembled from the messages its sample info lists, identified by its ID in the dataset
+
+        Args:
+            sample_info (SampleInfo): sample info of the sample
+            messages (dict[str, list]): messages of the sample by input
+        """
+        values, errors = sample_inputs(messages)
+        stamp = (sample_info.header.stamp.sec, sample_info.header.stamp.nanosec)
+        self.evaluate_sample(stamp, values, sample_id=str(sample_info.sample_id), errors=errors)
+
+    def evaluate_sample(self, stamp: Stamp, messages: dict[str, Any], *, sample_id=None, errors=None, handler=None):
         """Evaluates a single sample by all evaluations once the messages of all its inputs have been received
 
         The messages are passed to each evaluation by the names of the inputs it reads, together
@@ -1268,13 +1268,17 @@ class AutonomyEvaluation(Node):
         whose topic is not published is None. An evaluation that cannot evaluate the sample leaves
         it out, while the others still evaluate it.
 
-        Samples are identified by the stamp of their message of the first input, which is the
-        stamp the dataset recorded them with, and are attributed to the scene the dataset
-        reported for them, which can arrive after the sample has been evaluated.
+        Samples assembled from the sample info of the dataset are identified by their ID in the
+        dataset, others by the stamp of their message of the first input, which is the stamp the
+        dataset recorded them with. They are attributed to the scene the dataset reported for them,
+        which can arrive after the sample has been evaluated.
 
         Args:
             stamp (Stamp): stamp of the sample
             messages (dict[str, Any]): messages of the sample by input name
+            sample_id (str): ID of the sample, if it is not identified by its stamp
+            errors (dict[str, str]): errors of inputs of the sample, for which the evaluations reading them skip it
+            handler (Evaluation): the only evaluation to evaluate the sample, if not all of them
         """
         sample_id = sample_id if sample_id is not None else f"{stamp[0]}.{stamp[1]:09d}"
         self.get_logger().debug(f"Evaluating sample '{sample_id}'")
@@ -1288,7 +1292,7 @@ class AutonomyEvaluation(Node):
                 continue
             evaluation_messages = {name: messages.get(name) for name in self.evaluation_inputs[evaluation_handler.name]}
             try:
-                definitions = getattr(self, "evaluation_input_definitions", {}).get(evaluation_handler.name)
+                definitions = self.evaluation_input_definitions.get(evaluation_handler.name)
                 if definitions is not None:
                     validate_sample(evaluation_messages, definitions, evaluation_handler.config["max_skew"], errors)
                 # Derivatives use the evaluated input's original recording time, including in snapshot mode.
@@ -1308,8 +1312,6 @@ class AutonomyEvaluation(Node):
                 self.skip_sample(sample_id, evaluation_handler, exception)
                 continue
             self.num_recorded_samples[evaluation_handler.name] += 1
-            if scene_id is not None:
-                entry["scene_id"] = scene_id
             evaluated.append((evaluation_handler, evaluation_messages))
             entries.append(entry)
         if not entries:

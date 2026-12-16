@@ -322,6 +322,10 @@ def _evaluating_node(requests_samples: bool, handlers: list = None) -> SimpleNam
         num_evaluated_samples=0,
         num_recorded_samples={handler.name: 0 for handler in handlers},
         num_skipped_samples={handler.name: 0 for handler in handlers},
+        skip_reasons={handler.name: {} for handler in handlers},
+        evaluation_input_definitions={},
+        evaluation_synchronizers={},
+        sample_info_matcher=None,
         scenes_awaiting_sample=deque(),
         samples_awaiting_scene=deque(),
         samples_of_current_scene=[],
@@ -533,6 +537,7 @@ def _advancing_node(service_ready: bool, dataset_available: bool = True, publish
         dataset_unavailable_since=None,
         sample_request_client=_FakeRequestClient(ready=service_ready),
         sample_request_service="/datasets/request_samples",
+        sample_info_subscription=None,
         actions=[],
         get_logger=lambda logger=_FakeLogger(): logger,
     )
@@ -667,7 +672,7 @@ class TestConfigureEvaluation:
     @staticmethod
     def _node(parameters: dict) -> SimpleNamespace:
         """Stub a node started with the given parameter values, recording the parameters it declares."""
-        node = SimpleNamespace(declared={}, get_logger=lambda logger=_FakeLogger(): logger)
+        node = SimpleNamespace(declared={}, sync_tolerance=0.0, get_logger=lambda logger=_FakeLogger(): logger)
 
         def declare_parameter(name, default, descriptor):
             node.declared[name] = descriptor
@@ -774,6 +779,8 @@ class TestReceiveMessage:
         received: list = []
         node = SimpleNamespace(
             message_synchronizer=SimpleNamespace(add=lambda name, message, stamp: received.append((name, message, stamp))),
+            evaluation_synchronizers={},
+            sample_info_matcher=None,
             get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(seconds_nanoseconds=lambda: now)),
         )
         return node, received
@@ -876,6 +883,7 @@ def _node(
         request_timer=SimpleNamespace(cancel=lambda: None),
         separates_scenes=False,
         num_skipped_samples={handler.name: 0 for handler in handlers},
+        skip_reasons={handler.name: {} for handler in handlers},
         get_logger=lambda logger=_FakeLogger(): logger,
     )
     node.report_results = partial(AutonomyEvaluation.report_results, node)

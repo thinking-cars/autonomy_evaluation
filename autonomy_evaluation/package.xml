@@ -23,10 +23,8 @@
   <depend>rclpy</depend>
   <depend>route_planning_msgs</depend>
   <depend>std_srvs</depend>
-  <depend>std_msgs</depend>
   <depend>tf2_perception_msgs</depend>
   <depend>tf2_ros_py</depend>
-  <depend>tf2_msgs</depend>
   <depend>trajectory_planning_msgs</depend>
   <depend>trajectory_planning_msgs_utils</depend>
 

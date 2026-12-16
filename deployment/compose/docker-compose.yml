@@ -17,7 +17,7 @@ services:
       VISUALIZE: false
       RVIZ: ""
       SAMPLE_SOURCE: dataset
-      SAMPLE_TOPIC: auto
+      SAMPLE_INFO: false
       SHUTDOWN_COMPLETES: false
       SYNC_TOLERANCE: 0.0
       SAMPLES_PER_REQUEST: 1
@@ -39,7 +39,7 @@ services:
           visualize:=$${VISUALIZE} \
           $${RVIZ:+rviz:=$${RVIZ}} \
           sample_source:=$${SAMPLE_SOURCE} \
-          sample_topic:=$${SAMPLE_TOPIC} \
+          sample_info:=$${SAMPLE_INFO} \
           shutdown_completes:=$${SHUTDOWN_COMPLETES} \
           sync_tolerance:=$${SYNC_TOLERANCE} \
           samples_per_request:=$${SAMPLES_PER_REQUEST} \

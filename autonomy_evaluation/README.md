@@ -1,28 +1,5 @@
 # `autonomy_evaluation`
 
-Dataset driving-behavior evaluation supports atomic sample packets from
-`autonomy_datasets` via `sample_topic` (default `auto`: derive `~/samples` from the
-request service for recorded driving behavior; other pipelines retain topic mode).
-Packets carry the original sample/scene identity and messages. Each evaluation
-checks its own required inputs and `<evaluation>.max_skew` (default `0.0` seconds),
-the full max-minus-min header time across its relevant non-static inputs. Comfort
-does not depend on object availability. Missing required inputs, multiple messages
-for an input or excessive skew skip only that evaluation, counted in
-`num_skipped_samples` and `skip_reasons`. Rule compliance requires the map; without
-one it skips rather than stopping the other evaluations. Configure dataset topic
-selection as `latest` for this scalar-input path. A fully skipped packet still
-completes one dataset request slot.
-
-Set `sample_topic` explicitly for packet-based external playback, or to an empty
-string for legacy raw topics and systems under test whose outputs are not in the
-dataset packet. External raw topics are synchronized per evaluation. The existing
-`sync_tolerance` is retained for compatibility with the legacy matcher; packet
-membership does not use it. Configuration files can set different `max_skew`
-values, e.g. a tight Ego/Object limit for criticality and a larger Ego/Route limit
-for progress. Source header stamps are preserved and evaluated-input timestamps
-are used for derivatives. Packet transport is `std_msgs/String` JSON with base64
-CDR payloads; avoid including unnecessary sensor topics.
-
 Metrics-based evaluation of automated driving modules, generating the evidence for benchmarking automated driving deployments
 
 `autonomy_evaluation` is the part of the **Autonomy.Benchmarks** suite that turns the output of a system under test into
@@ -56,6 +33,8 @@ Each evaluation is configured by parameters named `<evaluation>.<entry>`, e.g. `
 ```
 
 The messages of all topics that belong to the same sample are matched by their stamp and evaluated together. By default, only messages with exactly the same stamp are matched, as the dataset stamps all messages of a sample with its recording time and a system under test stamps its output with the stamp of the input it processed. Set `sync_tolerance` to match topics whose stamps differ, e.g. those a simulation publishes at slightly different times or at different rates. A message without a header, e.g. a `std_msgs/Bool`, is stamped with the time it is received at.
+
+The messages of a sample of a recorded drive keep their original, differing stamps, so that they cannot be matched by their stamp. With `sample_info` set to `true`, the samples are instead assembled from the messages the dataset lists in the sample info it publishes after each sample, by their topic and stamp, which requires a version of [autonomy_datasets](https://github.com/thinking-cars/autonomy_datasets) publishing it, e.g. with the latest message of each topic selected for each sample. Such samples are identified by their ID in the dataset, and their evaluated input's stamp is used as their time, e.g. to derive the jerk. Each evaluation checks the inputs it reads itself, and skips a sample if a required input is missing or has several messages, or if the stamps of its inputs differ by more than its `max_skew` in seconds, while the other evaluations still evaluate it; the skipped samples are counted by their reason in `skip_reasons` of its results. With `sample_source` set to `external`, each evaluation matches the messages of its inputs by their stamp within its `max_skew`, which defaults to `sync_tolerance`.
 
 With `sample_source` set to `dataset`, the default, the node requests the samples it evaluates from the dataset, using the `request_samples` service of [autonomy_datasets](https://github.com/thinking-cars/autonomy_datasets), which publishes them and responds once they have been published. By default one sample is requested at a time, so the dataset only publishes the next sample once the system under test has delivered its output for the current one and the node has evaluated it. Increase `samples_per_request` to publish samples in batches, set it to `0` to publish the whole dataset with a single request, or list the IDs of individual samples in `sample_ids` to evaluate only those.
 
@@ -136,6 +115,7 @@ flowchart LR
 | `evaluation` | `string` | `object_detection_3d` | evaluations to run on the same samples: the name of an evaluation of this package, of an area running all its evaluations, e.g. 'driving_behavior', or '<module>:<class>' of an evaluation implemented in another package; several as comma-separated list, e.g. 'criticality,comfort' |
 | `visualize` | `bool` | `false` | publish the per-sample visualization of the evaluation for RViz, e.g. the true positives, false positives and false negatives of an object detection |
 | `sample_source` | `string` | `dataset` | 'dataset' requests the samples to evaluate from the dataset one after another; 'external' evaluates the samples published by others, e.g. by a simulation, a live system or the playback panel in RViz, and reports the results once the node is stopped |
+| `sample_info` | `bool` | `false` | assemble the samples from the messages the dataset lists in its sample info instead of matching them by their stamp, e.g. of recorded drives whose messages keep their original, differing stamps |
 | `shutdown_completes` | `bool` | `false` | with sample source 'external', mark the results written when the node is stopped as complete, e.g. when an orchestration stops the evaluation together with the simulation at the end of each scenario |
 | `sync_tolerance` | `float` | `0.0` | seconds by which the stamps of the messages of a sample may differ; 0 only matches messages with exactly the same stamp, as the dataset and a system under test echoing its stamps publish them |
 | `samples_per_request` | `int` | `1` | number of samples to request from the dataset at a time; 0 requests all remaining samples at once, 1 evaluates every sample before the next one is published |
@@ -162,6 +142,7 @@ flowchart LR
 | `visualize` | `"false"` | publish the per-sample visualization of the evaluations and, unless `rviz` is `false`, open RViz on it, with the first of `config/<selection>.rviz`, `config/<evaluation>.rviz` and `config/<area>.rviz` the package has, e.g. `driving_behavior.rviz`, and `config/conf.rviz` otherwise |
 | `rviz` | `LaunchConfiguration("visualize")` | open RViz on the visualization of the evaluations, as `visualize` by default; `false` only publishes it for an RViz of its own, e.g. that of a simulation showing it next to its own topics |
 | `sample_source` | `"dataset"` | 'dataset' requests the samples to evaluate from the dataset one after another; 'external' evaluates the samples published by others, e.g. by a simulation or the playback panel in RViz |
+| `sample_info` | `"false"` | assemble the samples from the messages the dataset lists in its sample info instead of matching them by their stamp, e.g. of recorded drives |
 | `shutdown_completes` | `"false"` | with sample source 'external', mark the results written when the node is stopped as complete, e.g. when an orchestration stops the evaluation together with the simulation at the end of each scenario |
 | `sync_tolerance` | `"0.0"` | seconds by which the stamps of the messages of a sample may differ (0 matches exact stamps only) |
 | `samples_per_request` | `"1"` | number of samples to request from the dataset at a time (0 requests all remaining samples at once) |

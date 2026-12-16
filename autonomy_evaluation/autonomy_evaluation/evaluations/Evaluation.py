@@ -43,7 +43,7 @@ from tf2_ros import BufferInterface
 
 #: Configuration every evaluation has, with its default values.
 _BASE_CONFIG: Dict[str, Any] = {
-    # Maximum difference between relevant input header stamps within an explicitly identified sample.
+    # seconds by which the stamps of the inputs of a sample may differ, checked by the node for each evaluation
     "max_skew": 0.0,
     # seconds between two consecutive samples beyond which they belong to different sequences (see sampling.py)
     "max_sample_interval": 1.0,
