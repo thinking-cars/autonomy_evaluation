@@ -39,6 +39,8 @@ class Criticality(DrivingBehaviorEvaluation):
         "1.0.0": "Initial implementation",
     }
 
+    TITLE = "Criticality"
+
     def __init__(self) -> None:
         """Name the evaluation."""
         super().__init__(

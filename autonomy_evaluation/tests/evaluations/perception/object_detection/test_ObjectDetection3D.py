@@ -292,7 +292,7 @@ class TestObjectDetection3D:
         assert self._entries([_pred(x=10.0)], [_gt(x=0.0)], threshold=0.5)[0]["is_tp"] is False
 
     def test_match_distance_must_stay_below_the_threshold(self):
-        """A prediction exactly at the threshold distance does not match, as in nuScenes."""
+        """A prediction exactly at the threshold distance does not match."""
         assert self._entries([_pred(x=2.0)], [_gt(x=0.0)], threshold=2.0)[0]["is_tp"] is False
 
     def test_prediction_of_another_class_is_a_false_positive(self):
@@ -378,7 +378,7 @@ class TestObjectDetection3D:
     # --- evaluated classes ---
 
     def test_single_class_labels_are_evaluated_per_class(self):
-        """Datasets that label every object with one class, e.g. nuScenes, are evaluated per class."""
+        """Datasets that label every object with one class are evaluated per class."""
         metrics = self._aggregate(
             ([_pred(class_type=CAR), _pred(x=5.0, class_type=UTILITY)], [_gt(classes=(CAR,)), _gt(x=5.0, classes=(UTILITY,))])
         )
@@ -546,11 +546,11 @@ class TestObjectDetection3D:
         assert metrics["ate"] == {"_value_": 0.0, "car": 0.0}
         assert metrics["detection_score"] == {"_value_": metrics["_value_"]}
 
-    def test_reproduces_the_former_nuscenes_evaluation(self):
-        """With labels of single classes, AP and TP errors equal those of the former NuscenesLidarObjectDetection.
+    def test_reproduces_the_former_single_class_evaluation(self):
+        """With labels of single classes, AP and TP errors equal those of the former single-class evaluation.
 
-        The expected values were captured from NuscenesLidarObjectDetection on the
-        same frames, before it became ObjectDetection3D.
+        The expected values were captured from the former evaluation of labels
+        of single classes on the same frames, before it became ObjectDetection3D.
         """
         for labels, predictions in _golden_frames():
             gts = [_gt(*values, classes=(class_type,)) for class_type, *values in labels]
@@ -576,7 +576,7 @@ class TestObjectDetection3D:
         assert self._metrics([_pred(x=49.0)], [_gt(x=49.0)])["objects"]["num_labels"] == 1
 
     def test_range_excludes_its_boundary(self):
-        """An object exactly at the range of its class is excluded, as in nuScenes."""
+        """An object exactly at the range of its class is excluded."""
         result = self._metrics([_pred(x=50.0)], [_gt(x=50.0)])
 
         assert result["objects"]["num_predictions"] == 0
@@ -646,7 +646,7 @@ class TestObjectDetection3D:
         assert self._aggregate((preds, gts))["ave"]["car"] == 2.0
 
     def test_detection_score_with_all_tp_metrics(self):
-        """With all TP metrics available, the detection score weights them like the NDS of nuScenes without AAE."""
+        """With all TP metrics available, the detection score weights the mAP 5 and each TP metric 1."""
         score = DetectionScore().score(0.5, {"ate": 0.2, "ase": 0.1, "aoe": 0.3, "ave": 0.4})
 
         assert score == pytest.approx((5.0 * 0.5 + 0.8 + 0.9 + 0.7 + 0.6) / 9.0)
@@ -861,7 +861,7 @@ class TestObjectDetection3D:
         assert metrics["_value_"] == pytest.approx((1.0 * 1.0 + 3.0) / 5.0)
 
 
-# --- frames of single-class labels on which the former nuScenes evaluation was captured ---
+# --- frames of single-class labels on which the former single-class evaluation was captured ---
 
 _GOLDEN_CLASSES = [CAR, BUS, PEDESTRIAN, BICYCLE, MOTORCYCLE]
 # width, length, height

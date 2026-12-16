@@ -23,6 +23,11 @@ Like an evaluation, a metric is computed in two passes:
    the order of the samples, e.g. a post-encroachment time or a jerk,
    aggregates the records of each contiguous sequence of samples
    (:meth:`Aggregation.sequences`).
+
+Besides, a metric describes how the values it reports read (:class:`Value`):
+their label, unit and whether a higher value is better, so that the results can
+be shown and ranked without knowing the metric, e.g. by the Autonomy.Hub (see
+:mod:`~autonomy_evaluation.evaluations.description`).
 """
 
 from __future__ import annotations
@@ -46,6 +51,37 @@ CONTEXT = "context"
 
 #: Roles an input can play, in the order the node reports its inputs in.
 ROLES: Tuple[str, ...] = (EVALUATED, REFERENCE, CONTEXT)
+
+#: Key of the aggregated value of a metric or a sub-metric within its result.
+VALUE_KEY = "_value_"
+
+
+@dataclass(frozen=True)
+class Value:
+    """How a value that a metric reports reads, for those who show and rank the results.
+
+    Attributes:
+        label: Short name of the value, e.g. ``FDE`` or ``Min. TTC``.
+        unit: Unit of the value, e.g. ``m`` or ``m/s²``; ``None`` for a
+            dimensionless value, e.g. a share, a count or a score.
+        higher_is_better: Whether a higher value is better, ``False`` if a
+            lower one is; ``None`` for a value without such a direction, e.g. a
+            count of labels or the distance driven.
+        description: What the value is, in one or two sentences.
+        summary: Whether the value is one of the few that summarize the
+            evaluation, e.g. in a compact table of results.
+    """
+
+    label: str
+    unit: Optional[str] = None
+    higher_is_better: Optional[bool] = None
+    description: str = ""
+    summary: bool = False
+
+
+#: Description of the values below a value of a result, nested like the result itself; :data:`VALUE_KEY` describes
+#: the aggregated value of a nested result, e.g. ``{"dist_2.0": {"_value_": Value("mAP @ 2 m")}}``.
+ValueTree = Dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -249,6 +285,23 @@ class Metric(ABC):
     #: computed metric requires it, but can neither be selected nor is it reported.
     INTERNAL: bool = False
 
+    #: Short name of the aggregated value of the metric (:data:`VALUE_KEY`), e.g. ``mAP``; the name of the metric if
+    #: empty. Together with :attr:`UNIT`, :attr:`HIGHER_IS_BETTER`, :attr:`DESCRIPTION` and :attr:`SUMMARY` it
+    #: describes the aggregated value (:meth:`value`), see :class:`Value`.
+    LABEL: str = ""
+
+    #: Unit of the aggregated value of the metric, e.g. ``m``; ``None`` for a dimensionless value.
+    UNIT: Optional[str] = None
+
+    #: Whether a higher aggregated value of the metric is better, ``False`` if a lower one is; ``None`` without direction.
+    HIGHER_IS_BETTER: Optional[bool] = None
+
+    #: What the aggregated value of the metric is; the first paragraph of the docstring of the metric if empty.
+    DESCRIPTION: str = ""
+
+    #: Whether the aggregated value of the metric is one of the few values that summarize its evaluation.
+    SUMMARY: bool = False
+
     def __init__(self) -> None:
         """Start with the default configuration, under the name of the metric."""
         #: Qualified name of the metric within its evaluation, e.g. ``<group>.<metric>`` for a metric of a group; set
@@ -313,6 +366,36 @@ class Metric(ABC):
             ``_value_`` next to its sub-metrics.
         """
 
+    def value(self) -> Value:
+        """Describe the aggregated value of the metric, the one under :data:`VALUE_KEY` of its result.
+
+        Returns:
+            The description given by :attr:`LABEL`, :attr:`UNIT`,
+            :attr:`HIGHER_IS_BETTER`, :attr:`DESCRIPTION` and :attr:`SUMMARY`.
+        """
+        return Value(
+            label=self.LABEL or self.NAME,
+            unit=self.UNIT,
+            higher_is_better=self.HIGHER_IS_BETTER,
+            description=self.DESCRIPTION or _first_paragraph(type(self).__doc__),
+            summary=self.SUMMARY,
+        )
+
+    def values(self) -> ValueTree:
+        """Describe the values the result of the metric holds next to its aggregated value.
+
+        Only the values worth showing need a description, e.g. the final
+        displacement next to the average one; values per class or per type,
+        whose names depend on the data, are shown like the value above them.
+        The description may depend on the configuration (:attr:`config`), e.g.
+        the matching thresholds of an average precision per threshold.
+
+        Returns:
+            Key within the result to :class:`Value`, or to the descriptions of
+            a nested result; empty by default.
+        """
+        return {}
+
     def visualization_outputs(self) -> Dict[str, Any]:
         """Declare the ROS message types the metric publishes for visualization.
 
@@ -344,9 +427,25 @@ class MetricGroup:
     Attributes:
         name: Name of the group in the results and the configuration.
         metrics: Metrics of the group, in the order they are reported in.
+        label: Name of the group for those who show the results, e.g.
+            ``Time to collision``; the name of the group if empty.
     """
 
-    def __init__(self, name: str, metrics: Sequence[Metric]) -> None:
+    def __init__(self, name: str, metrics: Sequence[Metric], label: str = "") -> None:
         """Group the given metrics under the given name."""
         self.name = name
         self.metrics = list(metrics)
+        self.label = label or name
+
+
+def _first_paragraph(docstring: Optional[str]) -> str:
+    """Return the first paragraph of a docstring as a single line, empty without docstring.
+
+    >>> _first_paragraph('''Time to collision (TTC): time until
+    ...     both collide.
+    ...
+    ...     More details.''')
+    'Time to collision (TTC): time until both collide.'
+    """
+    paragraph = (docstring or "").strip().split("\n\n")[0]
+    return " ".join(line.strip() for line in paragraph.splitlines())

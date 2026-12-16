@@ -5,9 +5,7 @@
 
 Evaluates 3D bounding boxes, e.g. detected in lidar point clouds, camera images
 or both, against the labels of any dataset that ``autonomy_datasets`` provides.
-The metrics follow the nuScenes detection benchmark
-(https://www.nuscenes.org/object-detection), which serves as reference; how the
-evaluation deviates from it is documented in ``docs/IMPLEMENTATION.md``.
+The metrics and their definitions are documented in ``docs/IMPLEMENTATION.md``.
 
 The evaluation is composed of the metrics of
 :mod:`~autonomy_evaluation.evaluations.perception.object_detection.DetectionMetrics`, which
@@ -32,8 +30,8 @@ Key evaluation settings, all configurable:
               (``tp_metric_threshold``). AVE is only computed against labels
               whose velocity is set, i.e. not marked as invalid in their state
               covariance; without any such label it is unavailable.
-- Score:      Detection score combining mAP and the available TP metrics with the
-              NDS formula of nuScenes, i.e. weighting mAP 5 and each TP metric 1
+- Score:      Detection score between 0 and 1 combining mAP and the available
+              TP metrics, weighting mAP 5 and each TP metric 1
               (``detection_score.map_weight``).
 """
 
@@ -81,6 +79,8 @@ class ObjectDetection3D(Evaluation):
 
     AREA = "perception"
 
+    TITLE = "3D Object Detection"
+
     HEADLINE_METRIC = DetectionScore.NAME
 
     def __init__(self) -> None:
@@ -89,7 +89,7 @@ class ObjectDetection3D(Evaluation):
             name="object_detection_3d",
             description=(
                 "3D bounding-box object detection on the classes of perception_msgs/ObjectClassification, "
-                "scored with the metrics of the nuScenes detection benchmark."
+                "scored by the mAP, the errors of the true positives and a detection score combining both."
             ),
         )
 
@@ -108,13 +108,11 @@ class ObjectDetection3D(Evaluation):
         ]
 
     def default_config(self) -> Dict[str, Any]:
-        """Configure the filters and the matching shared by all metrics, following nuScenes.
+        """Configure the filters and the matching shared by all metrics.
 
         Returns:
             ``class_ranges``: per-class maximum BEV detection distance in meters,
-            following the ranges of the corresponding nuScenes classes; vru,
-            micro and animal, which nuScenes does not evaluate, use the range of
-            pedestrians. Predictions and labels at or beyond the range of their
+            50 m for car, utility and bus, 40 m for all other classes. Predictions and labels at or beyond the range of their
             classes are excluded before matching; an object of several possible
             classes uses the largest of their ranges.
             ``bike_rack_filtered_classes``: classes excluded from predictions and

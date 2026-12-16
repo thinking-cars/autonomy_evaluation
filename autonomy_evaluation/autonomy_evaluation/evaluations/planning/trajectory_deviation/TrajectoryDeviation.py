@@ -68,6 +68,8 @@ class TrajectoryDeviation(Evaluation):
 
     AREA = "planning"
 
+    TITLE = "Trajectory Deviation"
+
     HEADLINE_METRIC = Displacement.NAME
 
     def __init__(self) -> None:

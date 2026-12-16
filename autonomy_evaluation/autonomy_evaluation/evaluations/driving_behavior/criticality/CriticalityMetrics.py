@@ -36,7 +36,7 @@ from autonomy_evaluation.evaluations.driving_behavior.states import (
     ObjectStates,
     to_ego_frame,
 )
-from autonomy_evaluation.evaluations.Metric import Aggregation, CONTEXT, EVALUATED, Input, Metric, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, CONTEXT, EVALUATED, Input, Metric, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.sampling import sampling_period
 from autonomy_evaluation.utils.Lanelet2Map import Lanelet2Map
 from autonomy_evaluation.utils.PlanarUtils import PlanarUtils
@@ -107,6 +107,31 @@ class Collision(_LaneAwareCriticalityMetric):
     """
 
     NAME = "collision"
+    LABEL = "Collisions"
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Number of collisions of the ego vehicle."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the collisions by fault and the largest relative speed of a collision."""
+        return {
+            "at_fault": Value("At-fault collisions", None, False, "Number of collisions the ego vehicle is at fault for.", True),
+            "not_at_fault": Value(
+                "Not-at-fault collisions", None, None, "Number of collisions the ego vehicle is not at fault for."
+            ),
+            "undetermined": Value(
+                "Undetermined collisions",
+                None,
+                None,
+                "Number of collisions whose fault is undetermined, e.g. lateral ones without map.",
+            ),
+            "max_relative_speed": Value(
+                "Max. collision speed",
+                "m/s",
+                False,
+                "Largest relative speed of the colliding road users at the start of a collision.",
+            ),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Take road users slower than 0.1 m/s as standing still."""
@@ -222,6 +247,21 @@ class TimeToCollision(_CriticalityMetric):
     """
 
     NAME = "ttc"
+    LABEL = "Min. TTC"
+    UNIT = "s"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Smallest time to collision of the ego vehicle, null if no road user ever collides within the horizon."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the share of samples with a time to collision, the time exposed and the time integrated."""
+        return {
+            "share": Value("TTC share", None, False, "Share of the samples that have a time to collision within the horizon."),
+            "time_exposed": Value("TET", "s", False, "Time exposed: time the TTC stays below the exposure threshold."),
+            "time_integrated": Value(
+                "TIT", "s²", False, "Time integrated: exposure threshold minus TTC, integrated over the time exposed."
+            ),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Extrapolate for 5 s at 0.1 s, counting exposure below a TTC of 3 s."""
@@ -312,6 +352,20 @@ class TimeHeadway(_LaneAwareCriticalityMetric):
     """
 
     NAME = "thw"
+    LABEL = "Min. THW"
+    UNIT = "s"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Smallest time headway of the ego vehicle over the samples in which it follows a road user."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the mean time headway and the share of following samples."""
+        return {
+            "mean": Value(
+                "Mean THW", "s", True, "Mean time headway over the samples in which the ego vehicle follows a road user."
+            ),
+            "share": Value("Following share", None, None, "Share of the samples in which the ego vehicle follows a road user."),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Follow road users up to 200 m ahead, in a corridor of a lane width of 3.5 m without map, at 0.5 m/s at least."""
@@ -394,6 +448,22 @@ class PostEncroachmentTime(_CriticalityMetric):
     """
 
     NAME = "pet"
+    LABEL = "Min. PET"
+    UNIT = "s"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Smallest post-encroachment time of all encounters, null without encounter."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the number of encounters, and of those the ego vehicle passed first."""
+        return {
+            "num_encounters": Value(
+                "Encounters", None, None, "Number of road users passing a spot of the ego vehicle within the max. PET."
+            ),
+            "ego_first": Value(
+                "Encounters passed first", None, None, "Number of encounters in which the ego vehicle passed the spot first."
+            ),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Rasterize at 0.5 m and resample at 0.1 s, counting encounters within 10 s."""

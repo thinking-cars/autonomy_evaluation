@@ -336,8 +336,8 @@ def matches(sample: Sample, threshold: float) -> List[int]:
 
     Predictions, highest confidence first, each claim the nearest unclaimed
     label they are compatible with whose BEV center is closer than
-    ``threshold``. For labels of a single class this is the per-class
-    matching of nuScenes. Shared by the metrics and the visualization, so that
+    ``threshold``. For labels of a single class this is a per-class
+    matching. Shared by the metrics and the visualization, so that
     both classify identically.
 
     Args:

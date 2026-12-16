@@ -37,6 +37,8 @@ class RuleCompliance(DrivingBehaviorEvaluation):
         "1.0.0": "Initial implementation",
     }
 
+    TITLE = "Rule Compliance"
+
     def __init__(self) -> None:
         """Name the evaluation."""
         super().__init__(

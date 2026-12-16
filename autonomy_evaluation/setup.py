@@ -26,6 +26,9 @@ setup(
     license="TODO: License declaration",
     tests_require=["pytest"],
     entry_points={
-        "console_scripts": ["autonomy_evaluation = autonomy_evaluation.autonomy_evaluation:main"],
+        "console_scripts": [
+            "autonomy_evaluation = autonomy_evaluation.autonomy_evaluation:main",
+            "describe = autonomy_evaluation.evaluations.description:main",
+        ],
     },
 )

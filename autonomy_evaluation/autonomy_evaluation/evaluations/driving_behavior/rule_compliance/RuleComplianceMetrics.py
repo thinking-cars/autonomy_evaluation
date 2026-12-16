@@ -31,7 +31,7 @@ import math
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from autonomy_evaluation.evaluations.driving_behavior.states import ego_state, lanelet_map, map_input
-from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.sampling import sampling_period
 from autonomy_evaluation.utils.PlanarUtils import PlanarUtils
 from perception_msgs.msg import EgoData
@@ -39,6 +39,24 @@ from perception_msgs.msg import EgoData
 
 class _RuleComplianceMetric(Metric):
     """Metric of whether the ego vehicle complies with a traffic rule, checked against the lanes of the map."""
+
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Share of the samples at which the rule could be checked that violate it, null if it could never be checked."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the time and the number of the violations, and the share of the samples at which the rule was checked."""
+        violation = self.LABEL[0].lower() + self.LABEL[1:]
+        return {
+            "time": Value(f"Time {violation}", "s", False, "Time of the violations of the rule."),
+            "num_violations": Value(
+                f"Violations ({violation})",
+                None,
+                False,
+                "Number of violations of the rule, consecutive violating samples counting once.",
+            ),
+            "coverage": Value(f"Coverage ({violation})", None, None, "Share of the samples at which the rule could be checked."),
+        }
 
     def inputs(self) -> Dict[str, Input]:
         """Read the ego vehicle and, optionally, the map of the current scene."""
@@ -97,6 +115,16 @@ class DrivableArea(_RuleComplianceMetric):
     """
 
     NAME = "drivable_area"
+    LABEL = "Off the drivable area"
+
+    def values(self) -> ValueTree:
+        """Describe the largest distance outside the drivable area next to the values of every rule."""
+        return {
+            **super().values(),
+            "max_distance": Value(
+                "Max. distance outside", "m", False, "Largest distance of a corner of the footprint outside the drivable area."
+            ),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Tolerate corners up to 0.3 m outside the drivable area, like nuPlan."""
@@ -154,6 +182,14 @@ class DrivingDirection(_RuleComplianceMetric):
     """
 
     NAME = "driving_direction"
+    LABEL = "Against the driving direction"
+
+    def values(self) -> ValueTree:
+        """Describe the distance driven against the direction of travel next to the values of every rule."""
+        return {
+            **super().values(),
+            "distance": Value("Distance against the direction", "m", False, "Distance driven against the direction of travel."),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Take the ego vehicle as standing still below 0.1 m/s, like collisions do."""
@@ -213,6 +249,16 @@ class SpeedLimit(_RuleComplianceMetric):
     """
 
     NAME = "speed_limit"
+    LABEL = "Above the speed limit"
+
+    def values(self) -> ValueTree:
+        """Describe the largest speed above the limit next to the values of every rule."""
+        return {
+            **super().values(),
+            "max_excess": Value(
+                "Max. speed excess", "m/s", False, "Largest speed above the speed limit, zero if it is never exceeded."
+            ),
+        }
 
     def default_config(self) -> Dict[str, Any]:
         """Exceed no speed limit, without tolerance."""

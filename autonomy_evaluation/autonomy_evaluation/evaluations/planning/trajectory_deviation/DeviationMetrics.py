@@ -29,7 +29,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, REFERENCE, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, REFERENCE, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.planning.trajectory_deviation.trajectories import (
     DRIVEN,
     driven_trajectory,
@@ -206,6 +206,17 @@ def _deviation(
 class _DeviationMetric(_ReadsTrajectories):
     """Metric of the deviation of the evaluated from the reference trajectory, building on their comparisons."""
 
+    HIGHER_IS_BETTER = False
+
+    def _error_values(self) -> ValueTree:
+        """Describe the values next to the mean absolute deviation that :meth:`_errors` reports."""
+        quantity = self.LABEL.lower()
+        return {
+            "mean": Value(f"Mean signed {quantity}", self.UNIT, None, f"Mean signed {quantity}; its sign tells the direction."),
+            "max_abs": Value(f"Max. {quantity}", self.UNIT, False, f"Largest absolute {quantity} over all compared times."),
+            "rms": Value(f"RMS {quantity}", self.UNIT, False, f"Root mean square {quantity} over all compared times."),
+        }
+
     def inputs(self) -> Dict[str, Input]:
         """Read the evaluated and the reference input."""
         return deviation_inputs(self.sources)
@@ -246,10 +257,35 @@ class Displacement(_DeviationMetric):
     """
 
     NAME = "displacement"
+    LABEL = "ADE"
+    UNIT = "m"
+    DESCRIPTION = "Average displacement error: displacement from the reference position, averaged over the compared times."
+    SUMMARY = True
 
     def default_config(self) -> Dict[str, Any]:
         """Report the displacement after 1 s and 3 s, and count a miss beyond 2 m, like nuPlan."""
         return {"horizons": [1.0, 3.0], "miss_threshold": 2.0}
+
+    def values(self) -> ValueTree:
+        """Describe the final and the largest displacement, that at each horizon, the miss rate and the coverage."""
+        return {
+            "final": Value("FDE", "m", False, "Final displacement error: displacement at the last compared time.", True),
+            "max": Value("Max. displacement", "m", False, "Largest displacement."),
+            **{
+                f"at_{horizon:g}s": Value(
+                    f"Displacement @ {horizon:g} s", "m", False, f"Displacement {horizon:g} s after the sample."
+                )
+                for horizon in self.config["horizons"]
+            },
+            "miss_rate": Value(
+                "Miss rate",
+                None,
+                False,
+                f"Share of the compared samples whose largest displacement exceeds {self.config['miss_threshold']:g} m.",
+                True,
+            ),
+            "coverage": Value("Coverage", None, None, "Share of the samples that were compared."),
+        }
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the average, final and largest displacement, the displacement at the horizons and the miss rate.
@@ -289,6 +325,13 @@ class Longitudinal(_DeviationMetric):
     """Displacement along the heading of the reference, positive while the evaluated position is ahead."""
 
     NAME = "longitudinal"
+    LABEL = "Longitudinal deviation"
+    UNIT = "m"
+    DESCRIPTION = "Mean absolute displacement along the heading of the reference."
+
+    def values(self) -> ValueTree:
+        """Describe the signed mean, the largest and the root mean square deviation."""
+        return self._error_values()
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the longitudinal deviation.
@@ -309,6 +352,14 @@ class Lateral(_DeviationMetric):
     """Displacement across the heading of the reference, positive while the evaluated position is to its left."""
 
     NAME = "lateral"
+    LABEL = "Lateral deviation"
+    UNIT = "m"
+    DESCRIPTION = "Mean absolute displacement across the heading of the reference."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the signed mean, the largest and the root mean square deviation."""
+        return self._error_values()
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the lateral deviation.
@@ -325,6 +376,16 @@ class Heading(_DeviationMetric):
     """Angle between the evaluated and the reference heading."""
 
     NAME = "heading"
+    LABEL = "Heading deviation"
+    UNIT = "rad"
+    DESCRIPTION = "Mean absolute heading deviation."
+
+    def values(self) -> ValueTree:
+        """Describe the final and the largest heading deviation."""
+        return {
+            "final": Value("Final heading deviation", "rad", False, "Absolute heading deviation at the last compared time."),
+            "max_abs": Value("Max. heading deviation", "rad", False, "Largest absolute heading deviation."),
+        }
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the heading deviation.
@@ -349,6 +410,13 @@ class Velocity(_DeviationMetric):
     """Difference of the evaluated and the reference longitudinal velocity."""
 
     NAME = "velocity"
+    LABEL = "Velocity deviation"
+    UNIT = "m/s"
+    DESCRIPTION = "Mean absolute deviation of the velocity, over the samples at which both trajectories have velocities."
+
+    def values(self) -> ValueTree:
+        """Describe the signed mean, the largest and the root mean square deviation."""
+        return self._error_values()
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the velocity deviation.
@@ -377,6 +445,19 @@ class Consistency(_ReadsTrajectories):
     """
 
     NAME = "consistency"
+    LABEL = "Consistency"
+    UNIT = "m"
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Mean displacement between consecutive planned trajectories."
+
+    def values(self) -> ValueTree:
+        """Describe the largest displacement and the share of compared pairs of samples."""
+        return {
+            "max": Value("Max. inconsistency", "m", False, "Largest displacement between consecutive planned trajectories."),
+            "coverage": Value(
+                "Consistency coverage", None, None, "Share of the pairs of consecutive samples that were compared."
+            ),
+        }
 
     def inputs(self) -> Dict[str, Input]:
         """Read the evaluated input only."""

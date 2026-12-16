@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from autonomy_evaluation.evaluations.driving_behavior.states import ego_inputs, ego_state
-from autonomy_evaluation.evaluations.Metric import Aggregation, Input, Metric, Sample
+from autonomy_evaluation.evaluations.Metric import Aggregation, Input, Metric, Sample, Value, ValueTree
 from autonomy_evaluation.utils.PlanarUtils import PlanarUtils
 
 # Source of a quantity read from the ego state, and of one derived from the samples by finite differences
@@ -159,6 +159,27 @@ class Acceleration(_ComfortMetric):
     """Longitudinal and lateral acceleration of the ego vehicle."""
 
     NAME = "acceleration"
+    LABEL = "Max. acceleration"
+    UNIT = "m/s²"
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Largest magnitude of the acceleration of the ego vehicle."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the longitudinal and the lateral acceleration."""
+        return {
+            "longitudinal": {
+                "max": Value("Max. longitudinal acceleration", "m/s²", False, "Strongest longitudinal acceleration."),
+                "min": Value("Max. deceleration", "m/s²", True, "Strongest deceleration, negative."),
+                "rms": Value(
+                    "RMS longitudinal acceleration", "m/s²", False, "Root mean square of the longitudinal acceleration."
+                ),
+            },
+            "lateral": {
+                "max_abs": Value("Max. lateral acceleration", "m/s²", False, "Largest absolute lateral acceleration."),
+                "rms": Value("RMS lateral acceleration", "m/s²", False, "Root mean square of the lateral acceleration."),
+            },
+        }
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the extremes and the root mean square of the accelerations.
@@ -189,6 +210,21 @@ class Jerk(_ComfortMetric):
     """Longitudinal and lateral jerk of the ego vehicle, the time derivatives of its accelerations."""
 
     NAME = "jerk"
+    LABEL = "Max. jerk"
+    UNIT = "m/s³"
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Largest magnitude of the jerk of the ego vehicle."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the longitudinal and the lateral jerk."""
+        return {
+            direction: {
+                "max_abs": Value(f"Max. {direction} jerk", "m/s³", False, f"Largest absolute {direction} jerk."),
+                "rms": Value(f"RMS {direction} jerk", "m/s³", False, f"Root mean square of the {direction} jerk."),
+            }
+            for direction in ("longitudinal", "lateral")
+        }
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the extremes and the root mean square of the jerks.
@@ -212,6 +248,15 @@ class YawRate(_ComfortMetric):
     """Yaw rate of the ego vehicle."""
 
     NAME = "yaw_rate"
+    LABEL = "Max. yaw rate"
+    UNIT = "rad/s"
+    HIGHER_IS_BETTER = False
+    DESCRIPTION = "Largest absolute yaw rate of the ego vehicle."
+    SUMMARY = True
+
+    def values(self) -> ValueTree:
+        """Describe the root mean square yaw rate."""
+        return {"rms": Value("RMS yaw rate", "rad/s", False, "Root mean square of the yaw rate.")}
 
     def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
         """Report the extreme and the root mean square of the yaw rate.
