@@ -84,13 +84,13 @@ def sample_inputs(messages: dict[str, list]) -> tuple[dict[str, Any], dict[str, 
     return {name: values[0] for name, values in messages.items() if len(values) == 1}, errors
 
 
-def validate_sample(messages, inputs, max_skew, errors=None):
+def validate_sample(messages, inputs, tolerance, errors=None):
     """Checks the required inputs of an evaluation and the difference of their stamps, raising a ValueError otherwise
 
     Args:
         messages (dict[str, Any]): message of each input of the sample, if any
         inputs (dict[str, Input]): inputs of the evaluation
-        max_skew (float): maximum difference of the stamps of the non-static inputs in seconds
+        tolerance (float): seconds by which the stamps of the inputs matched by their stamp may differ
         errors (dict[str, str]): errors of inputs of the sample, raised for the evaluations reading them
     """
     stamps = []
@@ -103,7 +103,7 @@ def validate_sample(messages, inputs, max_skew, errors=None):
                 raise ValueError(f"missing_input: '{name}'")
             continue
         header = getattr(message, "header", None)
-        if header is not None and not declared.static:
+        if header is not None and declared.synchronized:
             stamps.append(_stamp(header))
-    if stamps and max(stamps) - min(stamps) > round(max_skew * 1_000_000_000):
-        raise ValueError(f"max_skew: input timestamp skew {(max(stamps) - min(stamps)) / 1e9:.6f} s exceeds {max_skew}")
+    if stamps and max(stamps) - min(stamps) > round(tolerance * 1_000_000_000):
+        raise ValueError(f"sync_tolerance: stamps of the inputs differ by {(max(stamps) - min(stamps)) / 1e9:.6f} s")

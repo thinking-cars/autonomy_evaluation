@@ -493,7 +493,7 @@ class AutonomyEvaluation(Node):
                 self.evaluation_synchronizers[handler.name] = SampleSynchronizer(
                     list(declared),
                     callback=partial(self.evaluate_sample, handler=handler),
-                    tolerance=handler.config["max_skew"],
+                    tolerance=self.sync_tolerance,
                     optional_topics=[name for name, spec in declared.items() if spec.optional],
                     expects_message=self.is_published,
                 )
@@ -741,8 +741,6 @@ class AutonomyEvaluation(Node):
         prefix = f"{evaluation.name}{CONFIG_SEPARATOR}"
         configured = {}
         for name, default in flatten_config(evaluation.config_defaults(), prefix).items():
-            if name == prefix + "max_skew" and self.sync_tolerance:
-                default = self.sync_tolerance  # the stamps of a sample may differ by 'sync_tolerance' unless configured
             param_desc = ParameterDescriptor(
                 description=f"configuration '{name[len(prefix):]}' of evaluation '{evaluation.name}', see its documentation",
                 read_only=True,
@@ -1294,7 +1292,7 @@ class AutonomyEvaluation(Node):
             try:
                 definitions = self.evaluation_input_definitions.get(evaluation_handler.name)
                 if definitions is not None:
-                    validate_sample(evaluation_messages, definitions, evaluation_handler.config["max_skew"], errors)
+                    validate_sample(evaluation_messages, definitions, self.sync_tolerance, errors)
                 # Derivatives use the evaluated input's original recording time, including in snapshot mode.
                 header = next(
                     (

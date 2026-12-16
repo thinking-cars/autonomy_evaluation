@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import os
 from abc import ABC, abstractmethod
 from dataclasses import replace
@@ -43,8 +42,6 @@ from tf2_ros import BufferInterface
 
 #: Configuration every evaluation has, with its default values.
 _BASE_CONFIG: Dict[str, Any] = {
-    # seconds by which the stamps of the inputs of a sample may differ, checked by the node for each evaluation
-    "max_skew": 0.0,
     # seconds between two consecutive samples beyond which they belong to different sequences (see sampling.py)
     "max_sample_interval": 1.0,
     # speed in m/s beyond which the position of the samples jumps, e.g. a teleport, starting a new sequence (see sampling.py)
@@ -226,8 +223,6 @@ class Evaluation(ABC):
 
         The configuration holds:
 
-        * ``max_skew``: maximum difference of input header stamps within a sample
-          in seconds (default ``0.0``), checked independently by the node for each evaluation,
         * ``max_sample_interval``: seconds between two consecutive samples
           beyond which they belong to different sequences (default ``1.0``),
         * ``max_jump_speed``: speed in m/s beyond which the position of the
@@ -299,9 +294,6 @@ class Evaluation(ABC):
                 metric or itself.
         """
         effective = _merged(self.config_defaults(), config or {}, f"Evaluation '{self.name}'")
-        skew = effective["max_skew"]
-        if isinstance(skew, bool) or not isinstance(skew, (float, int)) or not math.isfinite(skew) or skew < 0:
-            raise ValueError("max_skew must be a finite nonnegative number")
         selected = self._resolve_selection(effective[_METRICS_KEY])
         computed = self._with_requirements(selected)
         for name, metric in self.available_metrics().items():

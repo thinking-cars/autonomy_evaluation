@@ -749,7 +749,6 @@ class TestConfiguration:
     def test_default_configuration_holds_the_selection_and_every_metric(self):
         """The configuration selects all metrics and holds the entries of each, nested under its group."""
         assert _ComposedEvaluation().config_defaults() == {
-            "max_skew": 0.0,
             "max_sample_interval": 1.0,
             "max_jump_speed": 100.0,
             "warm_up": 0.0,

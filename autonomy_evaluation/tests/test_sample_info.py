@@ -90,9 +90,8 @@ def node_with_independent_evaluations():
     """Create a node assembling its samples from the sample info, with comfort and criticality evaluations."""
     comfort = _RecordingEvaluationHandler("comfort", ("ego",))
     criticality = _RecordingEvaluationHandler("criticality", ("ego", "objects"))
-    comfort.config = {"max_skew": 0.0}
-    criticality.config = {"max_skew": 0.05}
     node = _evaluating_node(requests_samples=True, handlers=[comfort, criticality])
+    node.sync_tolerance = 0.05
     node.evaluation_input_definitions = {"comfort": EGO, "criticality": CRITICALITY}
     node.sample_info_matcher = SampleInfoMatcher(TOPICS)
     node.evaluate_sample = partial(AutonomyEvaluation.evaluate_sample, node)
@@ -126,12 +125,12 @@ def test_multiple_objects_affect_only_the_evaluation_reading_them():
     assert node.skip_reasons["criticality"] == {"multiple_messages": 1}
 
 
-def test_each_evaluation_checks_its_own_skew():
+def test_each_evaluation_checks_the_stamps_of_its_own_inputs():
     """Each evaluation checks the difference of the stamps of its own inputs."""
     node = node_with_independent_evaluations()
     receive(node, [("ego", 1_000_000_000), ("objects", 900_000_000)])
     assert node.num_recorded_samples == {"comfort": 1, "criticality": 0}
-    assert node.skip_reasons["criticality"] == {"max_skew": 1}
+    assert node.skip_reasons["criticality"] == {"sync_tolerance": 1}
 
 
 def test_samples_skipped_by_every_evaluation_still_complete_once():
@@ -143,19 +142,23 @@ def test_samples_skipped_by_every_evaluation_still_complete_once():
     assert node.num_advances == 1
 
 
-def test_skew_is_full_range_not_only_distance_from_a_central_timestamp():
-    """The skew is the difference of the earliest and the latest stamp."""
+def test_stamps_differ_by_the_earliest_and_latest_stamp():
+    """The stamps of the inputs differ by the difference of the earliest and the latest one."""
     inputs = {**CRITICALITY, "third": Input(PoseStamped, CONTEXT)}
     values = {"ego": message(1_050_000_000), "objects": message(1_000_000_000), "third": message(1_100_000_000)}
-    with pytest.raises(ValueError, match="max_skew"):
+    with pytest.raises(ValueError, match="sync_tolerance"):
         validate_sample(values, inputs, 0.05)
     validate_sample(values, inputs, 0.1)
 
 
-def test_static_map_does_not_enter_the_skew_check():
-    """A static input is required, but has no stamp to check."""
-    inputs = {**EGO, "map": Input(object, CONTEXT, static=True)}
-    validate_sample({"ego": message(1_000_000_000), "map": object()}, inputs, 0.0)
+def test_inputs_not_matched_by_their_stamp_are_not_checked():
+    """The stamps of a static map and of the latest route are not checked, but the map is still required."""
+    inputs = {
+        **EGO,
+        "map": Input(object, CONTEXT, static=True),
+        "route": Input(PoseStamped, CONTEXT, optional=True, latest=True),
+    }
+    validate_sample({"ego": message(1_000_000_000), "map": object(), "route": message(0)}, inputs, 0.0)
     with pytest.raises(ValueError, match="missing_input"):
         validate_sample({"ego": message(1_000_000_000)}, inputs, 0.0)
 
@@ -169,7 +172,7 @@ def test_raw_external_comfort_does_not_wait_for_objects():
         h.name: SampleSynchronizer(
             list(node.evaluation_input_definitions[h.name]),
             callback=partial(node.evaluate_sample, handler=h),
-            tolerance=h.config["max_skew"],
+            tolerance=node.sync_tolerance,
         )
         for h in node.evaluation_handlers
     }

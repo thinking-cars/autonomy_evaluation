@@ -672,7 +672,7 @@ class TestConfigureEvaluation:
     @staticmethod
     def _node(parameters: dict) -> SimpleNamespace:
         """Stub a node started with the given parameter values, recording the parameters it declares."""
-        node = SimpleNamespace(declared={}, sync_tolerance=0.0, get_logger=lambda logger=_FakeLogger(): logger)
+        node = SimpleNamespace(declared={}, get_logger=lambda logger=_FakeLogger(): logger)
 
         def declare_parameter(name, default, descriptor):
             node.declared[name] = descriptor
@@ -695,7 +695,6 @@ class TestConfigureEvaluation:
             "configurable.limits",
             "configurable.max_jump_speed",
             "configurable.max_sample_interval",
-            "configurable.max_skew",
             "configurable.metrics",
             "configurable.warm_up",
         ]
