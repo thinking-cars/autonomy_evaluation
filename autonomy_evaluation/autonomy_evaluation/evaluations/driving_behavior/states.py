@@ -223,9 +223,9 @@ def ego_inputs() -> Dict[str, Input]:
     return {"ego_data": Input(EgoData, EVALUATED)}
 
 
-def map_input() -> Input:
+def map_input(required: bool = False) -> Input:
     """Declare the Lanelet2 map of the current scene as optional static context of a metric."""
-    return Input(Lanelet2Map, CONTEXT, optional=True, static=True)
+    return Input(Lanelet2Map, CONTEXT, optional=not required, static=True)
 
 
 def lanelet_map(sample: Sample) -> Optional[Lanelet2Map]:

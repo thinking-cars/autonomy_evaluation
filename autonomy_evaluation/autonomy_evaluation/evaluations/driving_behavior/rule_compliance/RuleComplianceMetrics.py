@@ -60,7 +60,7 @@ class _RuleComplianceMetric(Metric):
 
     def inputs(self) -> Dict[str, Input]:
         """Read the ego vehicle and, optionally, the map of the current scene."""
-        return {"ego_data": Input(EgoData, EVALUATED), "map": map_input()}
+        return {"ego_data": Input(EgoData, EVALUATED), "map": map_input(required=True)}
 
     def _violations(self, aggregation: Aggregation, violated: Callable[[Any], bool]) -> Dict[str, Any]:
         """Report how often and how long the rule is violated over the samples.

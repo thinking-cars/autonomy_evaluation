@@ -87,6 +87,7 @@ def launch_node(context: LaunchContext, remappings: list) -> list[Node]:
             {"evaluation": LaunchConfiguration("evaluation")},
             {"visualize": ParameterValue(LaunchConfiguration("visualize"), value_type=bool)},
             {"sample_source": LaunchConfiguration("sample_source")},
+            {"sample_info": ParameterValue(LaunchConfiguration("sample_info"), value_type=bool)},
             {"shutdown_completes": ParameterValue(LaunchConfiguration("shutdown_completes"), value_type=bool)},
             {"sync_tolerance": ParameterValue(LaunchConfiguration("sync_tolerance"), value_type=float)},
             {"samples_per_request": ParameterValue(LaunchConfiguration("samples_per_request"), value_type=int)},
@@ -182,6 +183,13 @@ def generate_launch_description():
             choices=["dataset", "external"],
             description="'dataset' requests the samples to evaluate from the dataset one after another; 'external' "
             "evaluates the samples published by others, e.g. by a simulation or the playback panel in RViz",
+        ),
+        DeclareLaunchArgument(
+            "sample_info",
+            default_value="false",
+            choices=["true", "false"],
+            description="assemble the samples from the messages the dataset lists in its sample info instead of matching "
+            "them by their stamp, e.g. of recorded drives",
         ),
         DeclareLaunchArgument(
             "shutdown_completes",

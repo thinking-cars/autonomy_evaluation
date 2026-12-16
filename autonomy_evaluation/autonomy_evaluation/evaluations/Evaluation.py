@@ -26,6 +26,7 @@ import copy
 import json
 import os
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from autonomy_evaluation.evaluations.limits import check_limits, Limit, parse_limits
@@ -747,7 +748,8 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     """Merge the inputs of evaluations that run together, i.e. that are evaluated on the same samples.
 
     Evaluations that run together read an input of the same name from the same
-    topic, so they have to declare it alike.
+    topic, so their transport types and roles must agree. Whether the input is
+    required is local to each evaluation; the shared declaration is required if any requires it.
 
     Args:
         evaluations: Evaluations that run together.
@@ -766,12 +768,15 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     declared_by: Dict[str, str] = {}
     for evaluation in evaluations:
         for name, declared in (evaluation.available_inputs() if available else evaluation.inputs()).items():
-            if name in inputs and inputs[name] != declared:
+            if name in inputs and replace(inputs[name], optional=False) != replace(declared, optional=False):
                 raise ValueError(
                     f"Evaluation '{declared_by[name]}' reads input '{name}' as {inputs[name]} and evaluation "
                     f"'{evaluation.name}' as {declared}, so they cannot run together"
                 )
-            inputs.setdefault(name, declared)
+            if name not in inputs:
+                inputs[name] = declared
+            else:
+                inputs[name] = replace(declared, optional=inputs[name].optional and declared.optional)
             declared_by.setdefault(name, evaluation.name)
     return inputs
 
