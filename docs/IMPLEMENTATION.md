@@ -5,6 +5,7 @@ The evaluations of this repository are organized in three levels: an **area** of
 | Area | Evaluation | Metrics, e.g. | Evaluates |
 | --- | --- | --- | --- |
 | [`perception`](#perception) | [`object_detection_3d`](#3d-object-detection) | `ap`, `ate`, `detection_score`, `operating_point` | 3D bounding-box object detection on the classes of `perception_msgs/ObjectClassification`, against ground truth |
+| | [`object_detection_safety`](#3d-object-detection-safety) | `critical_recall`, `persistent_misses`, `persistent_ghosts` | what the errors of a 3D object detection mean for the safety of the ego vehicle relying on it |
 | [`planning`](#planning) | [`trajectory_deviation`](#trajectory-deviation) | `displacement`, `lateral`, `consistency` | deviation of a planned or driven trajectory from a reference trajectory, e.g. how well the controller follows the plan |
 | [`driving_behavior`](#driving-behavior) | [`criticality`](#criticality) | `collision`, `ttc`, `thw`, `pet` | how close the ego vehicle comes to colliding with other road users |
 | | [`rule_compliance`](#rule-compliance) | `drivable_area`, `driving_direction`, `speed_limit` | whether the ego vehicle drives as the traffic rules allow |
@@ -77,7 +78,7 @@ Metrics are computed based on the following assumptions:
 - **Average precision**: for each match threshold, the average precision (`ap`) is calculated by integrating the recall-precision curve for recalls **and** precisions `> 0.1` (points at or below either threshold are excluded). The mean average precision (mAP) is the average over match thresholds and evaluated classes with labels; an evaluated class without labels has no AP, so its predictions do not dilute the mAP. Evaluated classes with labels that the model never predicts count with AP 0.
 - **True positive metrics** (`ate`, ...) are calculated using a match threshold of `2.0 m`. The velocity error `ave` is only computed against labels whose velocity is set: `perception_msgs` marks a state entry that is not set with `CONTINUOUS_STATE_COVARIANCE_INVALID` on the diagonal of the state covariance. Without any label with velocity, `ave` is unavailable.
 - **Operating point**: a system using the detector receives its predictions above a confidence threshold, each alike, while the AP averages over all thresholds and hardly changes with false positives of low confidence. `operating_point` therefore counts the true positives (TP), the false positives (FP) and the false negatives (FN), i.e. the labels no prediction matches, among the predictions that reach the configured confidence thresholds, with the match threshold of the TP metrics, and reports the precision `TP / (TP + FP)`, the recall `TP / (TP + FN)`, their harmonic mean F1 and the false positives per frame, i.e. per evaluated sample. The values over all classes are computed from the total numbers, in which each object counts once. Unlike for the AP, predictions of a class without labels count, as false positives.
-- **Confidence sweep**: as the most confident predictions are matched first, leaving out those below a threshold changes no other match, so one run of a detector with a low threshold holds its outcome at every higher one, exactly as if it had been run with it. `confidence_sweep` reports the outcome in steps of the threshold and the threshold of the largest F1 score, over all classes and per class. F1 weights a false positive like a false negative, which may not suit the application. A threshold chosen on the samples it is evaluated on is optimistic, so the performance should be reported on others.
+- **Confidence sweep**: as the most confident predictions are matched first, leaving out those below a threshold changes no other match, so one run of a detector with a low threshold holds its outcome at every higher one, exactly as if it had been run with it. `confidence_sweep` reports the outcome in steps of the threshold and the threshold of the largest F1 score, over all classes and per class. F1 weights a false positive like a false negative; for the trade-off between missed objects and ghosts that matter to the ego vehicle, see [3D Object Detection Safety](#3d-object-detection-safety). A threshold chosen on the samples it is evaluated on is optimistic, so the performance should be reported on others.
 - **Detection score**: `(5·mAP + Σ max(1−m{metric},0)) / (5 + number of TP metrics)` over the available TP metrics `ate`, `ase`, `aoe` and `ave`, i.e. the formula of the nuScenes detection score (NDS) without the attribute error.
 
 #### Deviations from the nuScenes reference
@@ -159,6 +160,86 @@ The results hold the `metrics` over all evaluated samples and, under `scenes`, t
 | `confidence_sweep.at_{threshold}._value_`, `….{precision,recall,fp_per_frame}` | F1 score, precision, recall and false positives per evaluated sample over all classes at a confidence threshold, e.g. `at_0.5`. |
 
 The TP errors and the operating point are measured with a maximum match distance of 2 meters; the means of the TP errors skip `null` classes.
+
+</details>
+
+### 3D Object Detection Safety
+
+Rates what the errors of a 3D object detection mean for the safety of the ego vehicle that relies on it, e.g. an automated driving system in its deployment: whether it perceives the objects it could collide with before it comes to a stop, how long it misses them, and how often it reports ghosts there. The method, its assumptions and their sources, its validation and its limitations are documented in **[Safety of a 3D Object Detection](DETECTION_SAFETY.md)**; this section lists what is needed to run it.
+
+| Topic | Type | Role | Description |
+| --- | --- | --- | --- |
+| `prediction` | `perception_msgs/ObjectList` | evaluated | 3D objects detected by the system under test |
+| `label` | `perception_msgs/ObjectList` | reference | 3D object labels; the IDs should follow the objects over the samples, and their velocities be set |
+| `ego_data` | `perception_msgs/EgoData` | context | state of the ego vehicle, i.e. its pose, extent and velocity; transformed into the frame of the labels with the transforms published on `/tf` and `/tf_static` |
+| `label_meta_info` (optional) | `autonomy_datasets_msgs/ObjectListMetaInfo` | reference | as for the [3D object detection](#3d-object-detection) |
+
+```bash
+ros2 launch autonomy_evaluation autonomy_evaluation.launch.py \
+  evaluation:=object_detection_safety \
+  prediction:=/object_list/prediction \
+  label:=/object_list/lidar_01 \
+  ego_data:=/ego_data \
+  request_samples:=/datasets/request_samples \
+  config:=/path/to/config.yaml \
+  results_path:=/results/{evaluation}.json
+```
+
+Both evaluations of a detection run together with `evaluation:=perception`, which also requires `ego_data`. The classes, the positive and don't-care labels, the compatibility and the bike racks are those of the [3D object detection](#3d-object-detection), but no detection range applies: a critical object counts as far away as it is labeled.
+
+**Supported datasets:** every dataset of [autonomy_datasets](https://github.com/thinking-cars/autonomy_datasets) that publishes 3D object labels and the ego vehicle. What can be told depends on the labels:
+
+| Dataset | Velocity of the labels | IDs of the labels | Consequence |
+| --- | --- | --- | --- |
+| nuScenes | set | follow the objects | all metrics |
+| MAN TruckScenes, NVIDIA PhysicalAI AV Dataset, DrivIng, FZI-AURA | not set | follow the objects | all metrics, but every object may have any speed up to that of its type, so many more of them are critical: the zone of a parked car is about 2.8 times as large at 30 km/h |
+| Waymo Open Dataset | not set | assigned anew in each sample | only the metrics of single samples, i.e. `critical_recall`, `critical_ghosts` and `distance_error`; `exposure.num_id_jumps` reports the IDs |
+| Zenseact Open Dataset | not set | single annotated frames | only the metrics of single samples |
+| TUM Traffic | - | - | not supported, as its sensors are stationary and there is no ego vehicle |
+
+With `visualize:=true`, the node publishes the critical objects by whether they are perceived on `~/critical_perceived` and `~/critical_missed`, and the critical ghosts on `~/critical_ghosts`, as `perception_msgs/ObjectList` in the frame of the labels, which RViz shows with [object_detection_safety.rviz](../autonomy_evaluation/config/object_detection_safety.rviz).
+
+| Entry | Default | Description |
+| --- | --- | --- |
+| `metrics` | `[exposure, critical_recall, critical_ghosts, persistent_misses, persistent_ghosts, distance_error, confidence_sweep]` | selected metrics, see the output metrics below |
+| `confidence_threshold`, `class_confidence_thresholds.{class}` | `0.0` | confidence, i.e. `existence_probability`, below which predictions are left out, in general and of a class in addition |
+| `matching_threshold` | `2.0` | 2D center distance in meters below which a prediction matches or lies on an object, or two ghosts are the same |
+| `bike_rack_filtered_classes` | `[bicycle, motorcycle]` | classes removed inside the footprint of a bike rack |
+| `temporal_tolerance` | `0.5` | seconds a critical object may be missed or a critical ghost may last, which add to `safety_zone.ego.reaction_time` |
+| `statistical_confidence` | `0.95` | confidence of the bounds of the rates and shares |
+| `safety_zone.{ego,vehicle,cyclist,pedestrian}.{limit}` | see [Assumed limits](DETECTION_SAFETY.md#assumed-limits) | limits of the motion of the ego vehicle and of each type of road user, **to be reviewed for each vehicle and operational design domain** |
+| `safety_zone.time_step` | `0.1` | seconds between the times the areas both may occupy are compared at |
+| `confidence_sweep.thresholds` | `[0.1, 0.2, ..., 0.9]` | confidence thresholds the safety is reported at |
+| `confidence_sweep.max_recall_loss` | `0.01` | critical recall the recommended threshold may lose compared with the configured ones |
+| `max_sample_interval`, `max_jump_speed` | `1.0`, `100.0` | when samples belong to different sequences, see [Sequences of samples](#sequences-of-samples) |
+
+<details>
+<summary>Output metrics</summary>
+
+The evaluation reports no overall value, i.e. `_value_` is `null`, as missed objects and ghosts are no equal errors. `{class}` is an evaluated class as for the 3D object detection; ghosts of no evaluated class are listed as `unknown`.
+
+| Metric | Description |
+| - | - |
+| `exposure._value_` | Evaluated time in hours: each sample with velocity of the ego vehicle counts for the sampling period of its sequence. |
+| `exposure.num_samples`, `exposure.coverage` | Number of samples with velocity of the ego vehicle, and their share of all samples. |
+| `exposure.max_interval` | Longest interval between two samples of a sequence in seconds, e.g. because the detector skipped some. |
+| `exposure.num_id_jumps` | How often the ID of a critical label moved on to another object, i.e. moved farther than the object can. |
+| `critical_recall._value_`, `critical_recall.classes.{class}` | Share of the critical objects over all samples that a prediction of any class lies on, `null` without any. |
+| `critical_recall.as_critical` | Share of the critical objects whose prediction is critical, too. |
+| `critical_recall.same_class` | Share of the critical objects that are perceived as one of their classes. |
+| `critical_recall.{num_critical,num_missed}._value_`, `….{class}` | Number of critical objects over all samples, and of those not perceived. |
+| `critical_recall.share_critical` | Share of the positive labels that are critical. |
+| `critical_ghosts._value_`, `critical_ghosts.classes.{class}` | Critical ghosts per evaluated sample. |
+| `critical_ghosts.{num_critical,num_ghosts}` | Number of critical ghosts and of all ghosts over all samples. |
+| `persistent_misses._value_`, `persistent_ghosts._value_` | Critical objects missed, or critical ghosts lasting, for longer than `temporal_tolerance`, per hour; `null` without any sequence of samples. |
+| `….upper_bound` | Upper confidence bound on this rate. |
+| `….num_events._value_`, `….num_events.{class}` | Number of these errors. |
+| `….longest` | Duration of the longest miss or ghost in seconds, also if it is tolerated. |
+| `….events` | The up to 20 longest of these errors, each with the `scene_id`, `sample_id` and `stamp` it starts at, the `object_id` and `classes` of its label, `null` and those of the prediction for a ghost, and its `duration` in seconds. |
+| `persistent_misses.objects._value_`, `….lower_bound`, `….num_objects` | Share of the critical objects that are never missed for longer than tolerated, its lower confidence bound, and the number of critical objects. |
+| `distance_error._value_`, `….mean`, `….max` | Error of the distance between the footprints of the ego vehicle and the perceived critical objects in meters, positive if an object is closer than it is perceived: the value 95 % of them do not exceed, the mean and the largest one. |
+| `confidence_sweep._value_` | Recommended confidence threshold: the highest one that costs at most `max_recall_loss` of the critical recall and at which no further object is missed for longer than tolerated. |
+| `confidence_sweep.at_{threshold}._value_`, `….{critical_ghosts,persistent_misses,persistent_ghosts}` | Critical recall, critical ghosts per evaluated sample and both rates per hour at a confidence threshold. |
 
 </details>
 
@@ -433,7 +514,7 @@ To contribute a new evaluation for a dataset or evaluation protocol:
 
 1. Implement its metrics as classes that inherit from `Metric`:
    - `NAME`: the name the metric is selected, configured and reported by.
-   - `inputs()`: the topics the metric reads, each as `Input(msg_type, role)`. An input with `static=True` is no topic, but context the node passes with every sample; the node provides the `Lanelet2Map` of the current scene this way (see [Driving Behavior](#driving-behavior)). An input with `latest=True` is a topic whose latest message the node passes with every sample instead of matching it with the other messages by its stamp, e.g. a route that is planned independently of the samples; its message is `None` until the first one arrives, and a sample never waits for it. An input is `optional=True` if it enriches the metric without being necessary for it, e.g. dataset annotations that not every dataset publishes: a sample only waits for its message while its topic has a publisher; otherwise, the message is `None`. An input published next to another one, e.g. meta information on `<label topic>/meta_info`, declares `next_to=("label", "/meta_info")` and follows that topic instead of being configured on its own. Metrics of the same evaluation that read the same topic declare it alike.
+   - `inputs()`: the topics the metric reads, each as `Input(msg_type, role)`. An input with `static=True` is no topic, but context the node passes with every sample; the node provides the `Lanelet2Map` of the current scene this way (see [Driving Behavior](#driving-behavior)). An input with `latest=True` is a topic whose latest message the node passes with every sample instead of matching it with the other messages by its stamp, e.g. a route that is planned independently of the samples; its message is `None` until the first one arrives, and a sample never waits for it. An input is `optional=True` if it enriches the metric without being necessary for it, e.g. dataset annotations that not every dataset publishes: a sample only waits for its message while its topic has a publisher; otherwise, the message is `None`. An input published next to another one, e.g. meta information on `<label topic>/meta_info`, declares `next_to=("label", "/meta_info")` and follows that topic instead of being configured on its own. Metrics of the same evaluation that read the same topic declare it alike, as do evaluations that run together, of which only the role may differ where the topic is mere context to one of them.
    - `default_config()`: the configuration of the metric with its default values, e.g. thresholds (none by default).
    - `compute_sample(sample)`: turns the messages of a single sample into the record the metric is aggregated from. Data that several metrics derive from the same sample, e.g. the matching of predictions and labels, is derived once with `sample.memo(key, compute)`.
    - `aggregate(aggregation)`: aggregates the records of the samples of a scene or of the whole evaluation (`aggregation.records(self.name)`) into a dictionary that holds the value of the metric under `_value_` next to its sub-metrics. A metric that depends on the order of the samples, e.g. a jerk, aggregates each contiguous sequence of samples (`aggregation.sequences()`), see [Sequences of samples](#sequences-of-samples).

@@ -27,7 +27,7 @@ Within the Autonomy.Benchmarks suite, **Autonomy.Evaluation** generates the metr
 
 This repository supports evaluations of various automated driving tasks, organized in three levels: an area of automated driving, i.e. perception, planning or driving behavior, its evaluations, and their metrics, e.g. `perception` → `object_detection_3d` → `ap`, or `driving_behavior` → `criticality` → `ttc`.
 
-Detailed metric definitions and computation notes are documented in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+Detailed metric definitions and computation notes are documented in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md), the method behind the safety evaluation of a detection in [docs/DETECTION_SAFETY.md](docs/DETECTION_SAFETY.md).
 
 > [!NOTE]
 > [**Contributions**](docs/IMPLEMENTATION.md#adding-more-evaluations) adding more evaluations are welcome
@@ -35,6 +35,7 @@ Detailed metric definitions and computation notes are documented in [docs/IMPLEM
 | Area | Evaluation | Datasets | Task | Preview |
 | ---- | ---------- | -------- | ---- | ------- |
 | [**Perception**](docs/IMPLEMENTATION.md#perception) | [**3D Object Detection**](docs/IMPLEMENTATION.md#3d-object-detection) | All [Autonomy.Datasets](https://github.com/thinking-cars/autonomy_datasets) with 3D object labels | 3D bounding box detection on the classes of `perception_msgs/ObjectClassification` | ![Rviz Screenshot 3D Object Detection evaluation](./docs/assets/3d-object-detection.png)
+| | [**3D Object Detection Safety**](docs/IMPLEMENTATION.md#3d-object-detection-safety) | All [Autonomy.Datasets](https://github.com/thinking-cars/autonomy_datasets) with 3D object labels and an ego vehicle, and recordings of a deployment | What the errors of a 3D object detection mean for the ego vehicle relying on it: missed objects it could collide with before it comes to a stop, and ghosts, as rates per hour with confidence bounds; [method, assumptions and validation](docs/DETECTION_SAFETY.md) | ![Safety zone of an ego vehicle](./docs/assets/safety-zone.png)
 | [**Planning**](docs/IMPLEMENTATION.md#planning) | [**Trajectory Deviation**](docs/IMPLEMENTATION.md#trajectory-deviation) | Systems publishing `perception_msgs/EgoData` with planned trajectories or `trajectory_planning_msgs/Trajectory`, live or replayed | Deviation of an evaluated trajectory, planned or driven, from a reference trajectory: controller against plan, planner against ground truth, or two planners against each other; and consistency of consecutive plans | |
 | [**Driving Behavior**](docs/IMPLEMENTATION.md#driving-behavior) | [**Criticality**](docs/IMPLEMENTATION.md#criticality), [**Rule Compliance**](docs/IMPLEMENTATION.md#rule-compliance), [**Progress**](docs/IMPLEMENTATION.md#progress), [**Comfort**](docs/IMPLEMENTATION.md#comfort) | Closed-loop simulations publishing `perception_msgs/EgoData` and `perception_msgs/ObjectList`, optionally with a Lanelet2 map, recorded and replayed by [Autonomy.Datasets](https://github.com/thinking-cars/autonomy_datasets) or live | Driving behavior of the ego vehicle a system under test drives: criticality (collisions, TTC, THW, PET), rule compliance (drivable area, driving direction, speed limit), progress (distance driven, standstill, completion of the planned route) and comfort (acceleration, jerk, yaw rate) | |
 
