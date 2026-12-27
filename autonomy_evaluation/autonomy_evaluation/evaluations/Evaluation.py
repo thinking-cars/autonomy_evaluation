@@ -26,11 +26,13 @@ import copy
 import json
 import os
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from autonomy_evaluation.evaluations.limits import check_limits, Limit, parse_limits
 from autonomy_evaluation.evaluations.Metric import (
     Aggregation,
+    CONTEXT,
     Input,
     Metric,
     MetricGroup,
@@ -747,7 +749,9 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     """Merge the inputs of evaluations that run together, i.e. that are evaluated on the same samples.
 
     Evaluations that run together read an input of the same name from the same
-    topic, so they have to declare it alike.
+    topic, so they have to declare it alike. Only its role may differ where it is
+    mere context to one of them, e.g. the ego vehicle that a driving behavior
+    evaluation evaluates and a detection evaluation needs as context.
 
     Args:
         evaluations: Evaluations that run together.
@@ -756,7 +760,8 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
             of their computed metrics (:meth:`Evaluation.inputs`).
 
     Returns:
-        Input name to input, in the order the evaluations declare them.
+        Input name to input, in the order the evaluations declare them. An input
+        that is evaluated or the reference of any evaluation has that role.
 
     Raises:
         ValueError: Two evaluations declare an input of the same name
@@ -766,6 +771,10 @@ def merged_inputs(evaluations: Sequence[Evaluation], available: bool = False) ->
     declared_by: Dict[str, str] = {}
     for evaluation in evaluations:
         for name, declared in (evaluation.available_inputs() if available else evaluation.inputs()).items():
+            if name in inputs and inputs[name].role == CONTEXT:
+                inputs[name] = replace(inputs[name], role=declared.role)
+            elif name in inputs and declared.role == CONTEXT:
+                declared = replace(declared, role=inputs[name].role)
             if name in inputs and inputs[name] != declared:
                 raise ValueError(
                     f"Evaluation '{declared_by[name]}' reads input '{name}' as {inputs[name]} and evaluation "

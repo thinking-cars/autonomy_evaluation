@@ -916,6 +916,22 @@ class TestMergedInputs:
         with pytest.raises(ValueError, match="'counting' reads input 'label'.*'inputs'"):
             merged_inputs(evaluations)
 
+    @pytest.mark.parametrize("role", [EVALUATED, REFERENCE])
+    def test_context_of_one_evaluation_may_have_a_role_for_another(self, role):
+        """An evaluation reads as context what another one evaluates or compares with, e.g. the ego vehicle."""
+        context, other = (_InputsEvaluation({"ego_data": Input(object, declared)}) for declared in (CONTEXT, role))
+
+        for evaluations in ([context, other], [other, context], [context, other, context]):
+            assert merged_inputs(evaluations) == {"ego_data": Input(object, role)}
+        assert merged_inputs([context]) == {"ego_data": Input(object, CONTEXT)}
+
+    def test_rejects_context_of_another_type(self):
+        """Only the role of a context may differ, not what is read."""
+        evaluations = [_InputsEvaluation({"map": Input(object, CONTEXT)}), _InputsEvaluation({"map": Input(str, REFERENCE)})]
+
+        with pytest.raises(ValueError, match="reads input 'map'"):
+            merged_inputs(evaluations)
+
     def test_merges_the_inputs_of_all_metrics_if_available(self):
         """The launch file remaps the inputs of all metrics, also of those the configuration leaves out."""
         evaluation = CountingEvaluation()

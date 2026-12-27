@@ -158,12 +158,20 @@ class TestRvizConfig:
             tmp_path / "conf.rviz"
         )
 
-    def test_package_holds_a_configuration_per_visualizing_area(self):
-        """The evaluations of the driving behavior show their outputs in a configuration of their area."""
+    def test_package_holds_a_configuration_for_all_visualizations(self):
+        """The outputs of the detection safety and of the driving behavior are shown in configurations of their own."""
         config_directory = Path(__file__).resolve().parents[1] / "config"
 
+        assert (config_directory / "object_detection_safety.rviz").is_file()
         assert (config_directory / "driving_behavior.rviz").is_file()
         assert (config_directory / "conf.rviz").is_file()
+
+    def test_configuration_of_the_detection_safety_shows_its_outputs(self):
+        """Every visualization output of the detection safety has a display in its configuration."""
+        config = (Path(__file__).resolve().parents[1] / "config" / "object_detection_safety.rviz").read_text()
+
+        for output in load_evaluation("object_detection_safety").visualization_outputs():
+            assert f"/autonomy_evaluation/{output}" in config
 
 
 class TestRviz:

@@ -6,8 +6,8 @@
 Objects are represented as plain ``dict`` records extracted directly from the
 ``perception_msgs/ObjectList`` messages. Each record carries the fields the
 metrics consume: ``x``, ``y``, ``width``, ``length``, ``height``, ``yaw``,
-``vx``, ``vy``, ``types``, ``classes``, ``confidence_score`` and, for
-labels, ``positive``, ``velocity_set`` and ``bike_rack``.
+``vx``, ``vy``, ``types``, ``classes``, ``confidence_score``, ``velocity_set``
+and, for labels, ``positive`` and ``bike_rack``.
 
 Classes:
 
@@ -54,6 +54,13 @@ Settings, configured by the evaluation (see ``ObjectDetection3D``):
               operated at that threshold does not publish them
               (:class:`ConfidenceThresholds`).
 
+The safety metrics (see ``SafetyMetrics``) ask another question of the same
+matching: not whether an object is detected as its class, but whether an
+obstacle is perceived where there is one. An object the matching leaves
+undetected is therefore still perceived if a remaining prediction of any class
+lies on it (:func:`perceptions`), and only a prediction that lies on no labeled
+object at all is a ghost (:func:`ghosts`).
+
 Everything derived from a sample is derived once and shared among the metrics
 through :meth:`~autonomy_evaluation.evaluations.Metric.Sample.memo`.
 """
@@ -65,10 +72,12 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
+import numpy as np
 import rclpy.logging
 import tf2_perception_msgs  # noqa: F401, registers the tf2 transform of perception_msgs/ObjectList
 from autonomy_evaluation.evaluations.Metric import Sample
 from autonomy_evaluation.utils.ObjectDetectionUtils import ObjectDetectionUtils
+from autonomy_evaluation.utils.PlanarUtils import PlanarUtils
 from perception_msgs.msg import ObjectClassification
 from perception_msgs_utils.checks import InvalidStateCovarianceSizeError
 from perception_msgs_utils.constants import CONTINUOUS_STATE_COVARIANCE_INVALID
@@ -263,7 +272,7 @@ def evaluated_classes(label_classes: Iterable[str]) -> Dict[str, Tuple[str, ...]
 
 
 def velocity_is_set(obj: Any) -> bool:
-    """Decide whether the velocity of a label is set.
+    """Decide whether the velocity of an object is set.
 
     ``perception_msgs`` marks a state entry that is not set with
     ``CONTINUOUS_STATE_COVARIANCE_INVALID`` on the diagonal of the state
@@ -337,6 +346,25 @@ def prediction_in_label_frame(sample: Sample) -> Any:
     return sample.memo("prediction_in_label_frame", transform)
 
 
+def extracted_objects(sample: Sample) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Extract all objects of a sample, also those no metric evaluates, e.g. barriers.
+
+    Args:
+        sample: Sample holding the ``prediction`` and ``label`` object lists
+            and, if published, the ``label_meta_info`` of the labels.
+
+    Returns:
+        ``(predictions, labels)``, the predictions in the frame of the labels.
+    """
+
+    def extract() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        predictions = _extract_objects(prediction_in_label_frame(sample))
+        labels = _extract_objects(sample["label"], sample.messages.get("label_meta_info"), is_label=True)
+        return predictions, labels
+
+    return sample.memo("extracted_objects", extract)
+
+
 def prepared_objects(sample: Sample) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Extract the objects of a sample and apply the filters before matching.
 
@@ -346,7 +374,7 @@ def prepared_objects(sample: Sample) -> Tuple[List[Dict[str, Any]], List[Dict[st
        ``bike_rack_filtered_classes`` whose BEV center falls inside a bike rack
        (labels whose meta information names them a bike rack).
     3. **Range filter**: drop objects at or beyond the range of their classes
-       (``class_ranges``).
+       (``class_ranges``), if ranges are configured.
 
     Args:
         sample: Sample holding the ``prediction`` and ``label`` object lists
@@ -358,11 +386,10 @@ def prepared_objects(sample: Sample) -> Tuple[List[Dict[str, Any]], List[Dict[st
     """
 
     def prepare() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        predictions = _extract_objects(prediction_in_label_frame(sample))
-        labels = _extract_objects(sample["label"], sample.messages.get("label_meta_info"), is_label=True)
+        predictions, labels = extracted_objects(sample)
         racks = _bike_rack_footprints([record for record in labels if record["bike_rack"]])
         filtered_classes = frozenset(sample.config["bike_rack_filtered_classes"])
-        class_ranges = sample.config["class_ranges"]
+        class_ranges = sample.config.get("class_ranges", {})
 
         def is_kept(record: Dict[str, Any]) -> bool:
             return _is_kept(record, racks, filtered_classes, class_ranges)
@@ -454,8 +481,139 @@ def match_entries(sample: Sample, threshold: float, confidence: ConfidenceThresh
 
 
 # ----------------------------------------------------------------------
+# Perceived objects and ghosts, whatever their class
+# ----------------------------------------------------------------------
+
+
+def perceptions(
+    sample: Sample, threshold: float, confidence: ConfidenceThresholds = KEEP_ALL
+) -> List[Optional[Tuple[Dict[str, Any], bool]]]:
+    """Find the prediction that perceives each label of a sample, whatever its class.
+
+    The labels are first matched as by :func:`matches`, so that every true
+    positive is perceived. The predictions left over, highest confidence first,
+    among them those of no evaluated class, e.g. an obstacle of ``UNKNOWN``
+    class, then each claim the nearest label left over that they lie on (see
+    :func:`_near`), whatever the classes of both.
+
+    Args:
+        sample: Sample holding the ``prediction`` and ``label`` object lists.
+        threshold: BEV center distance below which a prediction lies on a label.
+        confidence: Confidences below which predictions are left out.
+
+    Returns:
+        One entry per label of :func:`prepared_objects`: the prediction that
+        perceives it and whether that is one of its classes, ``None`` for a
+        label no prediction perceives.
+    """
+
+    def perceive() -> List[Optional[Tuple[Dict[str, Any], bool]]]:
+        predictions, labels = prepared_objects(sample)
+        perceived: List[Optional[Tuple[Dict[str, Any], bool]]] = [None] * len(labels)
+        left_over = _without_class(sample, confidence)
+        for prediction, label_index in zip(predictions, matches(sample, threshold, confidence)):
+            if label_index == -1:
+                left_over.append(prediction)
+            elif label_index is not None:
+                perceived[label_index] = (prediction, True)
+
+        missed = [index for index, prediction in enumerate(perceived) if prediction is None]
+        left_over.sort(key=lambda record: -record["confidence_score"])
+        distances = _near(left_over, [labels[index] for index in missed], threshold)
+        for prediction, to_labels in zip(left_over, distances):
+            if to_labels.size and math.isfinite(to_labels.min()):
+                claimed = int(to_labels.argmin())
+                perceived[missed[claimed]] = (prediction, False)
+                distances[:, claimed] = math.inf
+        return perceived
+
+    return sample.memo(("perceptions", threshold, confidence), perceive)
+
+
+def ghosts(sample: Sample, threshold: float, confidence: ConfidenceThresholds = KEEP_ALL) -> List[Dict[str, Any]]:
+    """Find the predictions of a sample that lie on no labeled object.
+
+    A prediction of another class than the object it lies on, a second one of
+    the same object and one on an object no metric evaluates, e.g. a barrier,
+    are false positives of a detection, but there is an obstacle, so they are no
+    ghosts. A ghost lying on a more confident one is the same obstacle to the
+    ego vehicle, so it does not count again. Like the matching, the ghosts depend
+    on the more confident predictions only.
+
+    Every prediction that could perceive an object (see :func:`perceptions`) is
+    a ghost if it does not lie on any, also one of no evaluated class, e.g. an
+    obstacle of ``UNKNOWN`` class.
+
+    Args:
+        sample: Sample holding the ``prediction`` and ``label`` object lists.
+        threshold: BEV center distance below which a prediction lies on a label
+            or on another prediction.
+        confidence: Confidences below which predictions are left out.
+
+    Returns:
+        The predictions that lie on no label and no more confident ghost (see
+        :func:`_near`), in descending order of confidence.
+    """
+
+    def find() -> List[Dict[str, Any]]:
+        predictions = [record for record in prepared_objects(sample)[0] if confidence.keep(record)]
+        predictions += _without_class(sample, confidence)
+        predictions.sort(key=lambda record: -record["confidence_score"])
+        on_label = np.isfinite(_near(predictions, extracted_objects(sample)[1], threshold)).any(axis=1)
+        candidates = [prediction for prediction, lies_on_label in zip(predictions, on_label) if not lies_on_label]
+        on_other = np.isfinite(_near(candidates, candidates, threshold))
+        found: List[int] = []
+        for index in range(len(candidates)):
+            if not on_other[index, found].any():
+                found.append(index)
+        return [candidates[index] for index in found]
+
+    return sample.memo(("ghosts", threshold, confidence), find)
+
+
+def footprints(records: List[Dict[str, Any]]) -> Tuple[np.ndarray, ...]:
+    """Gather the footprints of objects as ``(x, y, yaw, length, width)`` arrays."""
+    return tuple(np.array([record[key] for record in records], dtype=float) for key in ("x", "y", "yaw", "length", "width"))
+
+
+# ----------------------------------------------------------------------
 # Helper functions for extraction and matching
 # ----------------------------------------------------------------------
+
+
+def _without_class(sample: Sample, confidence: ConfidenceThresholds) -> List[Dict[str, Any]]:
+    """List the predictions of a sample that have no evaluated class and reach the confidence thresholds."""
+    return [record for record in extracted_objects(sample)[0] if not record["classes"] and confidence.keep(record)]
+
+
+def _near(predictions: List[Dict[str, Any]], labels: List[Dict[str, Any]], threshold: float) -> np.ndarray:
+    """Compute the distances of predictions to the labels they lie on.
+
+    A prediction lies on a label if their BEV centers are closer than the
+    threshold or their footprints overlap, as the center of a large vehicle of
+    which only the rear is seen can be estimated far off.
+
+    Args:
+        predictions: Prediction records.
+        labels: Label records, or prediction records to find those lying on each other.
+        threshold: BEV center distance below which a prediction lies on a label.
+
+    Returns:
+        The BEV center distances of shape ``(predictions, labels)``, ``inf``
+        where a prediction does not lie on a label.
+    """
+    if not predictions or not labels:
+        return np.empty((len(predictions), len(labels)))
+    first, second = footprints(predictions), footprints(labels)
+    distances = np.hypot(first[0][:, None] - second[0], first[1][:, None] - second[1])
+    lies_on = distances < threshold
+    # only footprints whose centers are closer than half the diagonals of both can overlap
+    reach = 0.5 * (np.hypot(first[3], first[4])[:, None] + np.hypot(second[3], second[4]))
+    pairs = np.nonzero(~lies_on & (distances <= reach))
+    lies_on[pairs] = PlanarUtils.rectangles_overlap(
+        tuple(values[pairs[0]] for values in first), tuple(values[pairs[1]] for values in second)
+    )
+    return np.where(lies_on, distances, math.inf)
 
 
 def _index_meta_info(meta_info: Any) -> Dict[int, Dict[str, List[str]]]:
@@ -488,10 +646,10 @@ def _extract_objects(objects: Any, meta_info: Any = None, is_label: bool = False
     Position, dimensions, yaw and velocity are read via each object's own
     motion model (selected by ``state.model_id``); ``types`` are the
     object's classes (:func:`class_types`), ``classes`` the names of the
-    evaluated ones among them, and ``confidence_score`` is its
-    ``existence_probability``. Labels additionally record whether they are
-    positive, whether their velocity is set and, from their meta
-    information, whether they are a bike rack.
+    evaluated ones among them, ``confidence_score`` is its
+    ``existence_probability`` and ``velocity_set`` tells whether its velocity
+    is set. Labels additionally record whether they are positive and, from
+    their meta information, whether they are a bike rack.
 
     Args:
         objects: A ``perception_msgs/ObjectList``.
@@ -530,13 +688,13 @@ def _extract_objects(objects: Any, meta_info: Any = None, is_label: bool = False
             # names of the evaluated classes among the types, in the order of their types
             "classes": tuple(name for class_type, name in CLASS_NAMES.items() if class_type in types),
             "confidence_score": float(obj.existence_probability),
+            "velocity_set": velocity_is_set(obj),
             "object": obj,
         }
         if is_label:
             # a label whose possible classes are all evaluated counts as true positive or false negative,
             # any other is a don't-care object
             record["positive"] = types.isdisjoint(_NOT_EVALUATED_TYPES)
-            record["velocity_set"] = velocity_is_set(obj)
             original_classes = meta_index.get(obj.id, {}).get("original_class", [])
             record["bike_rack"] = not _BIKE_RACK_ORIGINAL_CLASSES.isdisjoint(original_classes)
         records.append(record)

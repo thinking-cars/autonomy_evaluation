@@ -27,6 +27,10 @@ EVALUATIONS: Dict[str, Tuple[str, str]] = {
         "autonomy_evaluation.evaluations.perception.object_detection.ObjectDetection3D",
         "ObjectDetection3D",
     ),
+    "object_detection_safety": (
+        "autonomy_evaluation.evaluations.perception.object_detection.ObjectDetectionSafety",
+        "ObjectDetectionSafety",
+    ),
     # planning
     "trajectory_deviation": (
         "autonomy_evaluation.evaluations.planning.trajectory_deviation.TrajectoryDeviation",
@@ -54,7 +58,7 @@ EVALUATIONS: Dict[str, Tuple[str, str]] = {
 # Evaluations of this package of each area (see Evaluation.AREAS), in the order they run in when the area is selected
 # by its name.
 AREA_EVALUATIONS: Dict[str, Tuple[str, ...]] = {
-    "perception": ("object_detection_3d",),
+    "perception": ("object_detection_3d", "object_detection_safety"),
     "planning": ("trajectory_deviation",),
     "driving_behavior": ("criticality", "rule_compliance", "progress", "comfort"),
 }

@@ -98,7 +98,7 @@ class TestResolveSelection:
             ("driving_behavior", ["criticality", "rule_compliance", "progress", "comfort"]),
             ("criticality,comfort", ["criticality", "comfort"]),
             (" comfort , criticality ", ["comfort", "criticality"]),
-            ("perception,planning", ["object_detection_3d", "trajectory_deviation"]),
+            ("perception,planning", ["object_detection_3d", "object_detection_safety", "trajectory_deviation"]),
             ("comfort,driving_behavior", ["comfort", "criticality", "rule_compliance", "progress"]),
             ("my_package.evaluations:MyEvaluation,comfort", ["my_package.evaluations:MyEvaluation", "comfort"]),
         ],

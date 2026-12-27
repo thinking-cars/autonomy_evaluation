@@ -85,6 +85,23 @@ class TestFootprints:
         """The hit side of the ego vehicle is found from the centroid of the overlap."""
         assert PlanarUtils.impact_side((0.0, 0.0, 0.0, _LENGTH, _WIDTH), other) == side
 
+    @pytest.mark.parametrize(
+        "other, distance",
+        [
+            ((3.0, 0.0, 0.0, _LENGTH, _WIDTH), 0.0),  # overlapping
+            ((4.5, 0.0, 0.0, _LENGTH, _WIDTH), 0.5),  # one car behind the other
+            ((7.0, 6.0, 0.0, _LENGTH, _WIDTH), 5.0),  # corner to corner, 3 m and 4 m apart
+            ((0.0, 3.5, math.pi / 2.0, _LENGTH, _WIDTH), 0.5),  # crossing car in front of the side
+            ((2.0 + math.sqrt(2.0), 0.0, math.pi / 4.0, 1.0, 1.0), math.sqrt(0.5)),  # corner of a diamond to the front
+        ],
+    )
+    def test_distance_of_rectangles(self, other, distance):
+        """The distance is that between the closest points of both rectangles."""
+        rectangle = (0.0, 0.0, 0.0, _LENGTH, _WIDTH)
+
+        assert PlanarUtils.rectangle_distance(rectangle, other) == pytest.approx(distance)
+        assert PlanarUtils.rectangle_distance(other, rectangle) == pytest.approx(distance)
+
 
 class TestTimeToCollision:
     """Tests the time until two road users moving at constant velocity overlap."""

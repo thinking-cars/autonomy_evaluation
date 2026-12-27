@@ -8,8 +8,9 @@ position of their geometric center, their yaw, length and width. All helpers
 are vectorized with numpy over arrays of road users or poses:
 
 - **Footprints** (``rectangle_corners``, ``rectangles_overlap``,
-  ``impact_side``): corners of oriented rectangles, their overlap by the
-  separating axis theorem, and the side of a rectangle another one hits.
+  ``rectangle_distance``, ``impact_side``): corners of oriented rectangles,
+  their overlap by the separating axis theorem, the distance between them, and
+  the side of a rectangle another one hits.
 - **Time to collision** (``time_to_collision``): time until two road users
   moving at constant velocity overlap.
 - **Path coordinates** (``path_coordinates``): arc length along and lateral
@@ -111,6 +112,36 @@ class PlanarUtils:
                     projection_second.max(axis=-1) < projection_first.min(axis=-1)
                 )
         return ~separated
+
+    @staticmethod
+    def rectangle_distance(first: Tuple, second: Tuple) -> np.ndarray:
+        """Compute the distance between the footprints of oriented rectangles.
+
+        The closest points of two disjoint rectangles include a corner of one of
+        them, so the distance is the smallest one of a corner of either to the
+        other rectangle.
+
+        Args:
+            first: ``(x, y, yaw, length, width)`` of the first rectangles,
+                broadcastable arrays.
+            second: ``(x, y, yaw, length, width)`` of the second rectangles,
+                broadcastable with the first.
+
+        Returns:
+            The distance of each pair of rectangles in meters, zero if they overlap.
+        """
+
+        def to_corners(rectangle: Tuple, other: Tuple) -> np.ndarray:
+            """Compute the smallest distance of the corners of the other rectangle to a rectangle."""
+            x, y, yaw, length, width = (np.asarray(value, dtype=float)[..., None] for value in rectangle)
+            corners = PlanarUtils.rectangle_corners(*other)
+            dx, dy = corners[..., 0] - x, corners[..., 1] - y
+            u = np.abs(np.cos(yaw) * dx + np.sin(yaw) * dy) - 0.5 * length
+            v = np.abs(-np.sin(yaw) * dx + np.cos(yaw) * dy) - 0.5 * width
+            return np.hypot(np.maximum(u, 0.0), np.maximum(v, 0.0)).min(axis=-1)
+
+        distance = np.minimum(to_corners(first, second), to_corners(second, first))
+        return np.where(PlanarUtils.rectangles_overlap(first, second), 0.0, distance)
 
     @staticmethod
     def impact_side(rectangle: Tuple, other: Tuple) -> Optional[str]:
