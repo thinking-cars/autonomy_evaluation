@@ -50,6 +50,9 @@ Settings, configured by the evaluation (see ``ObjectDetection3D``):
               ``<label topic>/meta_info`` topic.
 - TP errors:  True positives at ``tp_metric_threshold`` carry their translation,
               scale, orientation and velocity errors.
+- Confidence: Predictions can be left out below a confidence, as a detector
+              operated at that threshold does not publish them
+              (:class:`ConfidenceThresholds`).
 
 Everything derived from a sample is derived once and shared among the metrics
 through :meth:`~autonomy_evaluation.evaluations.Metric.Sample.memo`.
@@ -59,6 +62,7 @@ from __future__ import annotations
 
 import copy
 import math
+from dataclasses import dataclass, replace
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 import rclpy.logging
@@ -125,6 +129,49 @@ _LOGGER = rclpy.logging.get_logger("object_detection_3d")
 
 # Undefined classification types that have been warned about, so that each is reported once
 _WARNED_UNDEFINED_TYPES: set = set()
+
+
+# ----------------------------------------------------------------------
+# Confidence thresholds
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ConfidenceThresholds:
+    """Confidences below which predictions are left out, i.e. the operating point of a detector.
+
+    Attributes:
+        minimum: Confidence every prediction must reach.
+        classes: Confidence the predictions of a class must reach besides, as
+            ``(class, confidence)`` pairs; a prediction of several classes must
+            reach that of any of them.
+    """
+
+    minimum: float = 0.0
+    classes: Tuple[Tuple[str, float], ...] = ()
+
+    @staticmethod
+    def default_config() -> Dict[str, Any]:
+        """Declare the configuration of the thresholds, which keep every prediction by default."""
+        return {"confidence_threshold": 0.0, "class_confidence_thresholds": {name: 0.0 for name in CLASS_NAMES.values()}}
+
+    @classmethod
+    def from_config(cls, config: Dict[str, Any]) -> "ConfidenceThresholds":
+        """Read the thresholds from a configuration holding the entries of :meth:`default_config`."""
+        return cls(config["confidence_threshold"], tuple(sorted(config["class_confidence_thresholds"].items())))
+
+    def raised_to(self, minimum: float) -> "ConfidenceThresholds":
+        """Return the thresholds with a confidence every prediction must reach besides."""
+        return replace(self, minimum=max(self.minimum, minimum))
+
+    def keep(self, prediction: Dict[str, Any]) -> bool:
+        """Decide whether a prediction reaches the thresholds."""
+        of_classes = [confidence for name, confidence in self.classes if name in prediction["classes"]]
+        return prediction["confidence_score"] >= max(self.minimum, min(of_classes, default=0.0))
+
+
+#: Thresholds that keep every prediction.
+KEEP_ALL = ConfidenceThresholds()
 
 
 # ----------------------------------------------------------------------
@@ -331,7 +378,7 @@ def prepared_objects(sample: Sample) -> Tuple[List[Dict[str, Any]], List[Dict[st
     return sample.memo("prepared_objects", prepare)
 
 
-def matches(sample: Sample, threshold: float) -> List[int]:
+def matches(sample: Sample, threshold: float, confidence: ConfidenceThresholds = KEEP_ALL) -> List[Optional[int]]:
     """Greedily match the predictions of a sample to its labels at a threshold.
 
     Predictions, highest confidence first, each claim the nearest unclaimed
@@ -340,20 +387,29 @@ def matches(sample: Sample, threshold: float) -> List[int]:
     matching. Shared by the metrics and the visualization, so that
     both classify identically.
 
+    What a prediction claims depends on the more confident ones only, so
+    leaving out all predictions below a confidence changes no other match.
+    One matching of all predictions therefore holds the matching at every
+    ``minimum`` confidence.
+
     Args:
         sample: Sample holding the ``prediction`` and ``label`` object lists.
         threshold: BEV center distance a match must stay below.
+        confidence: Confidences below which predictions are left out.
 
     Returns:
         One label index into the labels of :func:`prepared_objects` per
-        prediction, in the order of the predictions: the label it claimed, or
-        ``-1`` when it matched nothing.
+        prediction, in the order of the predictions: the label it claimed,
+        ``-1`` when it matched nothing, or ``None`` when it is left out.
     """
 
-    def match() -> List[int]:
+    def match() -> List[Optional[int]]:
         claimed: set = set()
-        label_indices: List[int] = []
-        for prediction_candidates in _candidates(sample):
+        label_indices: List[Optional[int]] = []
+        for prediction, prediction_candidates in zip(prepared_objects(sample)[0], _candidates(sample)):
+            if not confidence.keep(prediction):
+                label_indices.append(None)
+                continue
             label_index = next(
                 (index for distance, _, index in prediction_candidates if distance < threshold and index not in claimed),
                 -1,
@@ -363,15 +419,16 @@ def matches(sample: Sample, threshold: float) -> List[int]:
             label_indices.append(label_index)
         return label_indices
 
-    return sample.memo(("matches", threshold), match)
+    return sample.memo(("matches", threshold, confidence), match)
 
 
-def match_entries(sample: Sample, threshold: float) -> List[Dict[str, Any]]:
+def match_entries(sample: Sample, threshold: float, confidence: ConfidenceThresholds = KEEP_ALL) -> List[Dict[str, Any]]:
     """Record the outcome of each prediction of a sample at a threshold for aggregation.
 
     Args:
         sample: Sample holding the ``prediction`` and ``label`` object lists.
         threshold: BEV center distance a match must stay below.
+        confidence: Confidences below which predictions are left out.
 
     Returns:
         One entry per prediction that is a true or false positive, see
@@ -384,14 +441,16 @@ def match_entries(sample: Sample, threshold: float) -> List[Dict[str, Any]]:
         predictions, labels = prepared_objects(sample)
         with_errors = threshold == sample.config["tp_metric_threshold"]
         entries: List[Dict[str, Any]] = []
-        for prediction, label_index in zip(predictions, matches(sample, threshold)):
+        for prediction, label_index in zip(predictions, matches(sample, threshold, confidence)):
+            if label_index is None:
+                continue
             if label_index == -1:
                 entries.append(_entry(prediction))
             elif labels[label_index]["positive"]:
                 entries.append(_entry(prediction, labels[label_index], with_errors))
         return entries
 
-    return sample.memo(("match_entries", threshold), record)
+    return sample.memo(("match_entries", threshold, confidence), record)
 
 
 # ----------------------------------------------------------------------

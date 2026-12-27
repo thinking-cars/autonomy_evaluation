@@ -4,7 +4,7 @@ The evaluations of this repository are organized in three levels: an **area** of
 
 | Area | Evaluation | Metrics, e.g. | Evaluates |
 | --- | --- | --- | --- |
-| [`perception`](#perception) | [`object_detection_3d`](#3d-object-detection) | `ap`, `ate`, `detection_score` | 3D bounding-box object detection on the classes of `perception_msgs/ObjectClassification`, against ground truth |
+| [`perception`](#perception) | [`object_detection_3d`](#3d-object-detection) | `ap`, `ate`, `detection_score`, `operating_point` | 3D bounding-box object detection on the classes of `perception_msgs/ObjectClassification`, against ground truth |
 | [`planning`](#planning) | [`trajectory_deviation`](#trajectory-deviation) | `displacement`, `lateral`, `consistency` | deviation of a planned or driven trajectory from a reference trajectory, e.g. how well the controller follows the plan |
 | [`driving_behavior`](#driving-behavior) | [`criticality`](#criticality) | `collision`, `ttc`, `thw`, `pet` | how close the ego vehicle comes to colliding with other road users |
 | | [`rule_compliance`](#rule-compliance) | `drivable_area`, `driving_direction`, `speed_limit` | whether the ego vehicle drives as the traffic rules allow |
@@ -76,6 +76,8 @@ Metrics are computed based on the following assumptions:
 - **Bike racks**: bicycles and motorcycles are removed from predictions and labels if their center falls inside the footprint of a bike rack. Bike racks are recognized by their `original_class` (`static_object.bicycle_rack`) in the optional label meta information, as published for nuScenes and MAN TruckScenes.
 - **Average precision**: for each match threshold, the average precision (`ap`) is calculated by integrating the recall-precision curve for recalls **and** precisions `> 0.1` (points at or below either threshold are excluded). The mean average precision (mAP) is the average over match thresholds and evaluated classes with labels; an evaluated class without labels has no AP, so its predictions do not dilute the mAP. Evaluated classes with labels that the model never predicts count with AP 0.
 - **True positive metrics** (`ate`, ...) are calculated using a match threshold of `2.0 m`. The velocity error `ave` is only computed against labels whose velocity is set: `perception_msgs` marks a state entry that is not set with `CONTINUOUS_STATE_COVARIANCE_INVALID` on the diagonal of the state covariance. Without any label with velocity, `ave` is unavailable.
+- **Operating point**: a system using the detector receives its predictions above a confidence threshold, each alike, while the AP averages over all thresholds and hardly changes with false positives of low confidence. `operating_point` therefore counts the true positives (TP), the false positives (FP) and the false negatives (FN), i.e. the labels no prediction matches, among the predictions that reach the configured confidence thresholds, with the match threshold of the TP metrics, and reports the precision `TP / (TP + FP)`, the recall `TP / (TP + FN)`, their harmonic mean F1 and the false positives per frame, i.e. per evaluated sample. The values over all classes are computed from the total numbers, in which each object counts once. Unlike for the AP, predictions of a class without labels count, as false positives.
+- **Confidence sweep**: as the most confident predictions are matched first, leaving out those below a threshold changes no other match, so one run of a detector with a low threshold holds its outcome at every higher one, exactly as if it had been run with it. `confidence_sweep` reports the outcome in steps of the threshold and the threshold of the largest F1 score, over all classes and per class. F1 weights a false positive like a false negative, which may not suit the application. A threshold chosen on the samples it is evaluated on is optimistic, so the performance should be reported on others.
 - **Detection score**: `(5·mAP + Σ max(1−m{metric},0)) / (5 + number of TP metrics)` over the available TP metrics `ate`, `ase`, `aoe` and `ave`, i.e. the formula of the nuScenes detection score (NDS) without the attribute error.
 
 #### Deviations from the nuScenes reference
@@ -94,14 +96,17 @@ The evaluation is configured by the entries below (see [Configuration](#configur
 
 | Entry | Default | Description |
 | --- | --- | --- |
-| `metrics` | `[num_labels, num_predictions, ap, ate, ase, aoe, ave, detection_score]` | selected metrics, see the output metrics below |
+| `metrics` | `[num_labels, num_predictions, ap, ate, ase, aoe, ave, detection_score, operating_point, confidence_sweep]` | selected metrics, see the output metrics below |
 | `class_ranges.{class}` | `40.0`, `50.0` for `car`, `utility`, `bus` | maximum distance in meters from the origin of the label frame up to which objects of the class are evaluated |
 | `bike_rack_filtered_classes` | `[bicycle, motorcycle]` | classes removed inside the footprint of a bike rack |
-| `tp_metric_threshold` | `2.0` | match threshold in meters of the TP errors and the visualization |
+| `tp_metric_threshold` | `2.0` | match threshold in meters of the TP errors, the operating point, the confidence sweep and the visualization |
 | `min_recall` | `0.1` | recall at or below which P-R points are excluded from the AP and TP errors are not averaged |
 | `ap.matching_thresholds` | `[0.5, 1.0, 2.0, 4.0]` | match thresholds in meters the AP is computed at |
 | `ap.min_precision` | `0.1` | precision at or below which P-R points are excluded from the AP |
 | `detection_score.map_weight` | `5.0` | weight of the mAP relative to each TP error in the detection score |
+| `operating_point.confidence_threshold` | `0.0` | confidence, i.e. `existence_probability`, below which predictions are left out of the operating point and the visualization; `0.0` keeps all published predictions |
+| `operating_point.class_confidence_thresholds.{class}` | `0.0` | the same for the predictions of a class, in addition; a prediction of several classes must reach the threshold of any of them |
+| `confidence_sweep.thresholds` | `[0.1, 0.2, ..., 0.9]` | confidence thresholds the outcome over all classes is reported at |
 | `max_sample_interval` | `1.0` | seconds between two consecutive samples beyond which they belong to different sequences |
 
 ```yaml
@@ -111,6 +116,16 @@ The evaluation is configured by the entries below (see [Configuration](#configur
       metrics: [ap, ate]  # compute and report the average precision and the translation error only
       ap:
         matching_thresholds: [1.0, 2.0]
+```
+
+```yaml
+/**:
+  ros__parameters:
+    object_detection_3d:
+      operating_point:
+        confidence_threshold: 0.3  # the detector is operated at
+        class_confidence_thresholds:
+          pedestrian: 0.4
 ```
 
 <details>
@@ -135,8 +150,15 @@ The results hold the `metrics` over all evaluated samples and, under `scenes`, t
 | `aoe._value_`, `aoe.{class}` | Average orientation error as smallest yaw angle difference between prediction and ground truth in radians. |
 | `ave._value_`, `ave.{class}` | Average velocity error as absolute velocity error in `m/s`, `null` for a class without labels with velocity and as mean if no label has a velocity. |
 | `detection_score._value_` | Detection score combining the mAP and the available mean TP errors with weights 5-1-1-1-1, normalised by the sum of the weights: `(5·mAP + Σ max(1−mTP,0)) / (5 + number of TP errors)`, `null` without labels. |
+| `operating_point._value_` | F1 score over all classes at the configured confidence thresholds, `null` without labels and predictions. |
+| `operating_point.{precision,recall,f1,fp_per_frame}._value_`, `….{class}` | Precision, recall, F1 score and false positives per evaluated sample, over all classes and per class. The precision is `null` without predictions, the recall without labels. |
+| `operating_point.{tp,fp,fn}._value_`, `….{class}` | Number of true positives, false positives and false negatives, in total and per class. A false positive of classes of several evaluated classes counts for each of them, but once in total. |
+| `confidence_sweep._value_` | Largest F1 score over all classes that any confidence threshold reaches, `null` if no prediction matches a label. |
+| `confidence_sweep.confidence_threshold._value_`, `….{class}` | Confidence threshold of the largest F1 score, for all classes together and for each class on its own. |
+| `confidence_sweep.{f1,precision,recall,fp_per_frame}._value_`, `….{class}` | Outcome at these thresholds. |
+| `confidence_sweep.at_{threshold}._value_`, `….{precision,recall,fp_per_frame}` | F1 score, precision, recall and false positives per evaluated sample over all classes at a confidence threshold, e.g. `at_0.5`. |
 
-The TP errors are measured with a maximum match distance of 2 meters; their means skip `null` classes.
+The TP errors and the operating point are measured with a maximum match distance of 2 meters; the means of the TP errors skip `null` classes.
 
 </details>
 

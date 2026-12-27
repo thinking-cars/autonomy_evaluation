@@ -33,6 +33,12 @@ Key evaluation settings, all configurable:
 - Score:      Detection score between 0 and 1 combining mAP and the available
               TP metrics, weighting mAP 5 and each TP metric 1
               (``detection_score.map_weight``).
+- Operating point: TP, FP and FN, precision, recall, F1 score and false
+              positives per frame of the predictions above the confidence
+              thresholds the detector is operated at, at the TP metric threshold
+              (``operating_point.confidence_threshold``,
+              ``operating_point.class_confidence_thresholds``), and at every
+              other confidence threshold (``confidence_sweep``).
 """
 
 from __future__ import annotations
@@ -43,16 +49,19 @@ from autonomy_evaluation.evaluations.Evaluation import Evaluation
 from autonomy_evaluation.evaluations.Metric import Sample
 from autonomy_evaluation.evaluations.perception.object_detection.DetectionMetrics import (
     AveragePrecision,
+    ConfidenceSweep,
     DetectedObjects,
     DetectionScore,
     NumLabels,
     NumPredictions,
+    OperatingPoint,
     OrientationError,
     ScaleError,
     TranslationError,
     VelocityError,
 )
 from autonomy_evaluation.evaluations.perception.object_detection.matching import (
+    ConfidenceThresholds,
     matches,
     prediction_in_label_frame,
     prepared_objects,
@@ -70,11 +79,13 @@ class ObjectDetection3D(Evaluation):
     dataset do not distinguish are evaluated together.
     """
 
-    VERSION = "1.1.0"
+    VERSION = "1.2.0"
     RELEASE_NOTES = {
         "1.0.0": "Initial implementation based on adapted nuScenes detection benchmark",
         "1.1.0": "Composed of selectable and configurable metrics, reporting the detection score also as metric "
         "'detection_score'; the values of all metrics are unchanged",
+        "1.2.0": "Reports the outcome at the confidence threshold a detector is operated at as metric 'operating_point', "
+        "and at every threshold as metric 'confidence_sweep'; the values of all other metrics are unchanged",
     }
 
     AREA = "perception"
@@ -89,12 +100,13 @@ class ObjectDetection3D(Evaluation):
             name="object_detection_3d",
             description=(
                 "3D bounding-box object detection on the classes of perception_msgs/ObjectClassification, "
-                "scored by the mAP, the errors of the true positives and a detection score combining both."
+                "scored by the mAP, the errors of the true positives, a detection score combining both, and the outcome at "
+                "the confidence threshold the detector is operated at."
             ),
         )
 
     def metrics(self) -> List[Any]:
-        """Compose the evaluation of the counts of objects, the AP, the TP errors and the detection score."""
+        """Compose the evaluation of the counts of objects, the AP, the TP errors, the detection score and the operating point."""
         return [
             DetectedObjects(),
             NumLabels(),
@@ -105,6 +117,8 @@ class ObjectDetection3D(Evaluation):
             OrientationError(),
             VelocityError(),
             DetectionScore(),
+            OperatingPoint(),
+            ConfidenceSweep(),
         ]
 
     def default_config(self) -> Dict[str, Any]:
@@ -157,16 +171,18 @@ class ObjectDetection3D(Evaluation):
     def visualize(self, sample: Sample) -> Dict[str, Any]:
         """Split one frame's objects into true positives, false positives, false negatives and ignored objects.
 
-        Reuses the extraction, filtering and matching of the metrics at the TP
-        metric threshold (``tp_metric_threshold``), and hands back the source
+        Reuses the extraction, filtering and matching of the operating point,
+        i.e. at the TP metric threshold (``tp_metric_threshold``) and at the
+        confidence thresholds of ``operating_point``, and hands back the source
         messages behind the outcome: a prediction that claimed a positive label
         is a true positive, a prediction that claimed none is a false positive,
         and a positive label no prediction claimed is a false negative.
         Don't-care labels and the predictions that claimed them are ignored.
 
-        Objects dropped before matching (predictions without evaluated class,
-        labels of UNKNOWN class only, bicycles in bike racks, objects beyond the
-        range of their classes) appear in none of the lists.
+        Objects dropped before matching (predictions without evaluated class or
+        below the confidence thresholds, labels of UNKNOWN class only, bicycles
+        in bike racks, objects beyond the range of their classes) appear in none
+        of the lists.
 
         Args:
             sample: Sample holding the ``prediction`` and ``label`` object lists
@@ -186,12 +202,15 @@ class ObjectDetection3D(Evaluation):
 
         prediction, label = prediction_in_label_frame(sample), sample["label"]
         predictions, labels = prepared_objects(sample)
-        label_indices = matches(sample, sample.config["tp_metric_threshold"])
+        confidence = ConfidenceThresholds.from_config(sample.config[OperatingPoint.NAME])
+        label_indices = matches(sample, sample.config["tp_metric_threshold"], confidence)
 
         true_positives: List[Any] = []
         false_positives: List[Any] = []
         ignored: List[Any] = []
         for record, label_index in zip(predictions, label_indices):
+            if label_index is None:
+                continue
             if label_index == -1:
                 false_positives.append(record["object"])
             elif labels[label_index]["positive"]:

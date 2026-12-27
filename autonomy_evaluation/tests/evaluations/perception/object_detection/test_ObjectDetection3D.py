@@ -7,7 +7,7 @@ Tests focus on public API methods: compute_sample_metrics(), which returns
 the records of the computed metrics by their names, compute_aggregated_metrics(),
 visualize_sample(), and the selection and configuration of the metrics.
 
-Inputs are real ROS messages (built via the helpers below), matching how
+Inputs are real ROS messages (built by ``messages.py``), matching how
 ``_extract_objects`` reads them: geometry through the ``perception_msgs_utils``
 state getters (which require a real ``ObjectState`` with a valid ``model_id``),
 and the classes of predictions and labels from the ``ObjectClassification``
@@ -21,18 +21,20 @@ from __future__ import annotations
 
 import math
 import random
-from typing import List, Optional, Sequence, Tuple
+from typing import Optional, Sequence
 
 import pytest
-from autonomy_datasets_msgs.msg import ObjectListMetaInfo, ObjectMetaInfo
+from autonomy_datasets_msgs.msg import ObjectListMetaInfo
 from autonomy_evaluation.evaluations.Metric import EVALUATED, Input, REFERENCE
 from autonomy_evaluation.evaluations.perception.object_detection.DetectionMetrics import DetectionScore
 from autonomy_evaluation.evaluations.perception.object_detection.matching import class_types
 from autonomy_evaluation.evaluations.perception.object_detection.ObjectDetection3D import ObjectDetection3D
-from diagnostic_msgs.msg import KeyValue
-from geometry_msgs.msg import TransformStamped
-from perception_msgs.msg import HEXAMOTION, Object, ObjectClassification, ObjectList
-from perception_msgs_utils import initialize_state, set_continuous_state_covariance_to_unknown_at
+from perception_msgs.msg import HEXAMOTION, ObjectClassification, ObjectList
+from tests.evaluations.perception.object_detection.messages import ground_truth as _gt
+from tests.evaluations.perception.object_detection.messages import labels as _label
+from tests.evaluations.perception.object_detection.messages import lidar_tf_buffer as _lidar_tf_buffer
+from tests.evaluations.perception.object_detection.messages import object_list as _msg
+from tests.evaluations.perception.object_detection.messages import prediction as _pred
 from tf2_ros import Buffer
 
 CAR = ObjectClassification.CAR
@@ -52,134 +54,18 @@ WAYMO_VEHICLE = (CAR, MOTORCYCLE, UTILITY, BUS, MICRO)
 WAYMO_PEDESTRIAN = (PEDESTRIAN, VRU)
 WAYMO_VEHICLE_CLASS = "motorcycle|car|utility|bus|micro"
 
-# A ground-truth object paired with its dataset annotations (``None`` when the
-# dataset publishes no meta information for it).
-GroundTruth = Tuple[Object, Optional[List[Tuple[str, str]]]]
-
-
-def _object(
-    x: float,
-    y: float,
-    width: float,
-    length: float,
-    height: float,
-    yaw: float,
-    vel_lon: float,
-    vel_lat: float,
-    classes: Sequence[int],
-    probability: float,
-    velocity_set: bool,
-) -> Object:
-    """Build an ``Object`` with a HEXAMOTION state, whose covariance marks the velocity as set or not."""
-    obj = Object()
-    initialize_state(obj, HEXAMOTION.MODEL_ID)
-    for index, value in (
-        (HEXAMOTION.X, x),
-        (HEXAMOTION.Y, y),
-        (HEXAMOTION.WIDTH, width),
-        (HEXAMOTION.LENGTH, length),
-        (HEXAMOTION.HEIGHT, height),
-        (HEXAMOTION.YAW, yaw),
-        (HEXAMOTION.VEL_LON, vel_lon),
-        (HEXAMOTION.VEL_LAT, vel_lat),
-    ):
-        obj.state.continuous_state[index] = value
-    if velocity_set:
-        for index in (HEXAMOTION.VEL_LON, HEXAMOTION.VEL_LAT):
-            set_continuous_state_covariance_to_unknown_at(obj.state, index, index)
-    obj.state.classifications = [ObjectClassification(type=class_type, probability=probability) for class_type in classes]
-    return obj
-
-
-def _pred(
-    x=0.0,
-    y=0.0,
-    width=1.0,
-    length=1.0,
-    height=1.0,
-    yaw=0.0,
-    vel_lon=0.0,
-    vel_lat=0.0,
-    class_type=CAR,
-    confidence=0.9,
-    obj_id=0,
-    classes: Optional[Sequence[int]] = None,
-) -> Object:
-    """Build a prediction ``Object``.
-
-    Its classes are classified with its confidence, which is also its
-    ``existence_probability``; ``classes`` lists several equally probable ones.
-    Predictions carry no dataset meta information.
-    """
-    obj = _object(x, y, width, length, height, yaw, vel_lon, vel_lat, classes or (class_type,), confidence, velocity_set=False)
-    obj.id = obj_id
-    obj.existence_probability = confidence
-    return obj
-
-
-def _gt(
-    x=0.0,
-    y=0.0,
-    width=1.0,
-    length=1.0,
-    height=1.0,
-    yaw=0.0,
-    vel_lon=0.0,
-    vel_lat=0.0,
-    classes: Sequence[int] = (CAR,),
-    velocity_set=True,
-    original_class: Optional[str] = None,
-) -> GroundTruth:
-    """Build a ground-truth ``Object`` and its dataset annotations.
-
-    All possible classes are classified with probability 1, as the dataset
-    publishes them. ``original_class`` becomes the only annotation, turned into
-    an ``ObjectMetaInfo`` entry by :func:`_label`.
-    """
-    obj = _object(x, y, width, length, height, yaw, vel_lon, vel_lat, classes, 1.0, velocity_set)
-    obj.existence_probability = 1.0
-    return obj, [("original_class", original_class)] if original_class else None
-
-
-def _msg(objs, frame_id: str = "base_link") -> ObjectList:
-    """Wrap objects in a ``perception_msgs/ObjectList`` message."""
-    msg = ObjectList(objects=objs)
-    msg.header.frame_id = frame_id
-    return msg
-
-
-def _label(gts: List[GroundTruth], frame_id: str = "base_link") -> Tuple[ObjectList, ObjectListMetaInfo]:
-    """Split ``_gt`` pairs into the label and label meta info messages.
-
-    Object IDs are assigned per frame and are what correlates both messages;
-    objects without annotations get no ``ObjectMetaInfo`` entry, as published by
-    the dataset.
-    """
-    objects: List[Object] = []
-    meta_entries: List[ObjectMetaInfo] = []
-    for object_id, (obj, object_annotations) in enumerate(gts):
-        obj.id = object_id
-        objects.append(obj)
-        if object_annotations:
-            info = [KeyValue(key=key, value=value) for key, value in object_annotations]
-            meta_entries.append(ObjectMetaInfo(id=object_id, info=info))
-    label = _msg(objects, frame_id)
-    meta_info = ObjectListMetaInfo(objects=meta_entries)
-    meta_info.header.frame_id = frame_id
-    return label, meta_info
-
-
-def _lidar_tf_buffer(x: float, yaw: float) -> Buffer:
-    """Build a tf2 buffer holding the static transform of a 'lidar_top' frame at ``x`` turned by ``yaw`` in 'base_link'."""
-    transform = TransformStamped()
-    transform.header.frame_id = "base_link"
-    transform.child_frame_id = "lidar_top"
-    transform.transform.translation.x = x
-    transform.transform.rotation.z = math.sin(yaw / 2.0)
-    transform.transform.rotation.w = math.cos(yaw / 2.0)
-    tf_buffer = Buffer()
-    tf_buffer.set_transform_static(transform, "test")
-    return tf_buffer
+_METRICS = [
+    "num_labels",
+    "num_predictions",
+    "ap",
+    "ate",
+    "ase",
+    "aoe",
+    "ave",
+    "detection_score",
+    "operating_point",
+    "confidence_sweep",
+]
 
 
 class TestObjectDetection3D:
@@ -539,12 +425,13 @@ class TestObjectDetection3D:
         """Each metric reports its aggregate under '_value_', followed by its thresholds or classes."""
         metrics = self._aggregate(([_pred(x=0.0)], [_gt(x=0.0)]))
 
-        assert list(metrics) == ["_value_", "num_labels", "num_predictions", "ap", "ate", "ase", "aoe", "ave", "detection_score"]
+        assert list(metrics) == ["_value_", *_METRICS]
         assert list(metrics["ap"]) == ["_value_", "classes", "dist_0.5", "dist_1.0", "dist_2.0", "dist_4.0"]
         assert metrics["num_labels"] == {"_value_": 1, "car": {"_value_": 1, "car": 1}}
         assert metrics["ap"]["dist_0.5"] == {"_value_": 1.0, "classes": {"car": 1.0}}
         assert metrics["ate"] == {"_value_": 0.0, "car": 0.0}
         assert metrics["detection_score"] == {"_value_": metrics["_value_"]}
+        assert metrics["operating_point"]["tp"] == {"_value_": 1, "car": 1}
 
     def test_reproduces_the_former_single_class_evaluation(self):
         """With labels of single classes, AP and TP errors equal those of the former single-class evaluation.
@@ -790,11 +677,24 @@ class TestObjectDetection3D:
         outputs = self._visualize([_pred(x=1.0, class_type=UNKNOWN)], gts)
         assert all(output.objects == [] for output in outputs.values())
 
+    def test_visualization_shows_the_operating_point(self):
+        """Predictions below the confidence threshold the detector is operated at are not shown, so their labels are missed."""
+        self.bm.configure({"operating_point": {"confidence_threshold": 0.5}})
+
+        outputs = self._visualize([_pred(x=0.0, confidence=0.4), _pred(x=20.0, confidence=0.3)], [_gt(x=0.0)])
+
+        assert {name: len(output.objects) for name, output in outputs.items()} == {
+            "true_positives": 0,
+            "false_positives": 0,
+            "false_negatives": 1,
+            "ignored": 0,
+        }
+
     # --- selection and configuration of the metrics ---
 
     def test_all_metrics_are_selected_by_default(self):
         """The default configuration reports every metric, the internal counts of objects excluded."""
-        assert self.bm.config["metrics"] == ["num_labels", "num_predictions", "ap", "ate", "ase", "aoe", "ave", "detection_score"]
+        assert self.bm.config["metrics"] == _METRICS
 
     @staticmethod
     def _record_golden_frames(evaluation: ObjectDetection3D) -> None:
@@ -859,6 +759,167 @@ class TestObjectDetection3D:
         metrics = self._aggregate(([_pred(x=0.0, vel_lon=5.0)], [_gt(x=0.0, vel_lon=3.0)]))
 
         assert metrics["_value_"] == pytest.approx((1.0 * 1.0 + 3.0) / 5.0)
+
+
+class TestOperatingPoint:
+    """Tests the outcome of a detector at the confidence threshold it is operated at, and at every other one."""
+
+    @staticmethod
+    def _aggregate(frames, config: Optional[dict] = None) -> dict:
+        """Evaluate frames of ``(predictions, labels)`` with a configuration."""
+        evaluation = ObjectDetection3D()
+        evaluation.configure(config)
+        for predictions, gts in frames:
+            evaluation.record_sample(prediction=_msg(predictions), label=_label(gts)[0])
+        return evaluation.compute_aggregated_metrics(evaluation._sample_results)
+
+    @staticmethod
+    def _golden_messages(min_confidence: float = 0.0) -> list:
+        """Build the golden frames as messages, as a detector publishing its predictions from a confidence on would."""
+        return [
+            (
+                [
+                    _pred(*values, class_type=class_type, confidence=confidence)
+                    for class_type, *values, confidence in predictions
+                    if confidence >= min_confidence
+                ],
+                [_gt(*values, classes=(class_type,)) for class_type, *values in labels],
+            )
+            for labels, predictions in _golden_frames()
+        ]
+
+    def test_false_positives_of_low_confidence_show_in_the_precision_but_hardly_in_the_ap(self):
+        """The example of issue 17: lowering the threshold from 0.5 to 0.1 adds 350 false positives and no detection.
+
+        Of 100 labels, 90 are detected next to 10 false positives above a confidence of 0.5.
+        """
+        positions = [(-27.0 + 6.0 * column, -27.0 + 6.0 * row) for column in range(10) for row in range(10)]
+        gts = [_gt(x=x, y=y) for x, y in positions]
+        above = [_pred(x=x, y=y, confidence=0.55 + 0.004 * index) for index, (x, y) in enumerate(positions[:90])]
+        above += [_pred(x=x + 3.0, y=y + 3.0, confidence=0.9) for x, y in positions[:10]]  # farther than 4 m from any label
+        below = [_pred(x=0.0, y=0.0, confidence=0.1 + 0.001 * index) for index in range(350)]
+
+        strict = self._aggregate([(above, gts)])
+        loose = self._aggregate([(above + below, gts)])
+
+        for metrics, num_fp, precision, f1 in ((strict, 10, 0.9, 0.9), (loose, 360, 0.2, 180 / 550)):
+            operating_point = metrics["operating_point"]
+            assert [operating_point[key]["_value_"] for key in ("tp", "fp", "fn")] == [90, num_fp, 10]
+            assert operating_point["precision"]["_value_"] == pytest.approx(precision)
+            assert operating_point["recall"]["_value_"] == pytest.approx(0.9)
+            assert operating_point["_value_"] == operating_point["f1"]["_value_"] == pytest.approx(f1)
+            assert operating_point["fp_per_frame"]["_value_"] == num_fp
+        assert strict["ap"]["_value_"] - loose["ap"]["_value_"] == pytest.approx(0.009, abs=0.001)
+        # the sweep finds the threshold that leaves the additional false positives out
+        assert loose["confidence_sweep"]["_value_"] == pytest.approx(0.9)
+        assert loose["confidence_sweep"]["confidence_threshold"]["_value_"] == pytest.approx(0.55)
+
+    def test_reports_each_class_and_the_total(self):
+        """Every evaluated class with labels or predictions is reported; the total counts each object once."""
+        gts = [_gt(x=0.0), _gt(x=10.0), _gt(x=20.0, classes=(PEDESTRIAN,))]
+        predictions = [_pred(x=0.0), _pred(x=5.0), _pred(x=20.0, class_type=PEDESTRIAN), _pred(x=30.0, class_type=BUS)]
+
+        operating_point = self._aggregate([(predictions, gts), ([], [])])["operating_point"]
+
+        assert operating_point["tp"] == {"_value_": 2, "pedestrian": 1, "car": 1, "bus": 0}
+        assert operating_point["fp"] == {"_value_": 2, "pedestrian": 0, "car": 1, "bus": 1}
+        assert operating_point["fn"] == {"_value_": 1, "pedestrian": 0, "car": 1, "bus": 0}
+        assert operating_point["precision"] == {"_value_": 0.5, "pedestrian": 1.0, "car": 0.5, "bus": 0.0}
+        assert operating_point["recall"] == {"_value_": pytest.approx(2 / 3), "pedestrian": 1.0, "car": 0.5, "bus": None}
+        assert operating_point["f1"] == {"_value_": pytest.approx(4 / 7), "pedestrian": 1.0, "car": 0.5, "bus": 0.0}
+        # the second frame without any object counts, too
+        assert operating_point["fp_per_frame"] == {"_value_": 1.0, "pedestrian": 0.0, "car": 0.5, "bus": 0.5}
+
+    def test_ratios_without_objects_are_none(self):
+        """A detector without predictions has no precision, and frames without any object have no recall."""
+        without_predictions = self._aggregate([([], [_gt()])])["operating_point"]
+        without_objects = self._aggregate([([], [])])["operating_point"]
+
+        assert [without_predictions[key]["_value_"] for key in ("precision", "recall", "f1")] == [None, 0.0, 0.0]
+        assert [without_objects[key]["_value_"] for key in ("precision", "recall", "f1", "fp_per_frame")] == [
+            None,
+            None,
+            None,
+            0.0,
+        ]
+        assert self._aggregate([])["operating_point"]["fp_per_frame"]["_value_"] is None
+
+    def test_predictions_of_dont_care_labels_count_as_neither(self):
+        """A prediction matched to a label of unknown class is neither a true nor a false positive."""
+        operating_point = self._aggregate([([_pred()], [_gt(classes=())])])["operating_point"]
+
+        assert [operating_point[key]["_value_"] for key in ("tp", "fp", "fn")] == [0, 0, 0]
+
+    def test_thresholds_leave_out_the_predictions_below_them(self):
+        """A prediction must reach the general threshold and that of its class; one that just does is kept."""
+        gts = [_gt(x=0.0), _gt(x=10.0), _gt(x=20.0, classes=(PEDESTRIAN,))]
+        predictions = [
+            _pred(x=0.0, confidence=0.5),
+            _pred(x=10.0, confidence=0.375),
+            _pred(x=20.0, class_type=PEDESTRIAN, confidence=0.375),
+        ]
+
+        def tp(config: dict) -> dict:
+            return self._aggregate([(predictions, gts)], {"operating_point": config})["operating_point"]["tp"]
+
+        assert tp({"confidence_threshold": 0.375}) == {"_value_": 3, "pedestrian": 1, "car": 2}
+        assert tp({"confidence_threshold": 0.5}) == {"_value_": 1, "pedestrian": 0, "car": 1}
+        assert tp({"class_confidence_thresholds": {"car": 0.5}}) == {"_value_": 2, "pedestrian": 1, "car": 1}
+
+    def test_thresholds_change_no_other_metric(self):
+        """The confidence thresholds only concern the operating point, e.g. the AP still integrates over all predictions."""
+        default = self._aggregate(self._golden_messages())
+        operated = self._aggregate(self._golden_messages(), {"operating_point": {"confidence_threshold": 0.5}})
+
+        assert operated["operating_point"] != default["operating_point"]
+        assert {**operated, "operating_point": None} == {**default, "operating_point": None}
+
+    @pytest.mark.parametrize("threshold", [0.1, 0.4, 0.5, 0.9])
+    def test_one_run_holds_the_outcome_at_every_threshold(self, threshold):
+        """Evaluating all predictions at a threshold equals evaluating a detector that publishes none below it."""
+        rerun = self._aggregate(self._golden_messages(min_confidence=threshold))["operating_point"]
+        operated = self._aggregate(self._golden_messages(), {"operating_point": {"confidence_threshold": threshold}})
+
+        assert operated["operating_point"] == rerun
+        assert operated["confidence_sweep"][f"at_{threshold}"] == {
+            "_value_": rerun["_value_"],
+            **{key: rerun[key]["_value_"] for key in ("precision", "recall", "fp_per_frame")},
+        }
+
+    def test_finds_the_threshold_of_the_largest_f1_score(self):
+        """No other confidence threshold reaches a larger F1 score, in total and for each class."""
+        frames = self._golden_messages()
+        confidences = sorted({prediction.existence_probability for predictions, _ in frames for prediction in predictions})
+        outcomes = {
+            confidence: self._aggregate(frames, {"operating_point": {"confidence_threshold": confidence}})["operating_point"]
+            for confidence in confidences
+        }
+
+        sweep = self._aggregate(frames)["confidence_sweep"]
+
+        assert len(sweep["f1"]) == 1 + len(_GOLDEN_CLASSES)
+        for name, f1 in sweep["f1"].items():
+            assert f1 == max(outcome["f1"][name] for outcome in outcomes.values())
+            best = outcomes[sweep["confidence_threshold"][name]]
+            assert [best[key][name] for key in ("f1", "precision", "recall", "fp_per_frame")] == [
+                sweep[key][name] for key in ("f1", "precision", "recall", "fp_per_frame")
+            ]
+
+    def test_predictions_of_equal_confidence_are_kept_or_left_out_together(self):
+        """A threshold cannot separate a true from a false positive of the same confidence."""
+        sweep = self._aggregate([([_pred(x=0.0, confidence=0.5), _pred(x=20.0, confidence=0.5)], [_gt(x=0.0)])])[
+            "confidence_sweep"
+        ]
+
+        assert sweep["_value_"] == pytest.approx(2 / 3)
+        assert sweep["confidence_threshold"]["_value_"] == 0.5
+
+    def test_recommends_no_threshold_without_any_true_positive(self):
+        """If no prediction matches a label, no threshold is better than another."""
+        sweep = self._aggregate([([_pred(x=20.0)], [_gt(x=0.0)])])["confidence_sweep"]
+
+        assert sweep["_value_"] is None
+        assert sweep["confidence_threshold"] == {"_value_": None, "car": None}
 
 
 # --- frames of single-class labels on which the former single-class evaluation was captured ---

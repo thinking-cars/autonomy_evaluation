@@ -16,6 +16,11 @@ published next to the labels, and builds on the matching of
   velocity errors of the true positives at the TP metric threshold.
 - ``detection_score``: the mAP and the available mean TP errors combined into
   a single score between 0 and 1.
+- ``operating_point``: the numbers of true positives, false positives and false
+  negatives, the precision, the recall, the F1 score and the false positives per
+  frame of the detector operated at a confidence threshold.
+- ``confidence_sweep``: the same at every confidence threshold, and the
+  threshold of the largest F1 score.
 
 The evaluated classes and the numbers of objects per class are shared by all
 metrics through the internal ``objects`` metric.
@@ -24,14 +29,16 @@ metrics through the internal ``objects`` metric.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 from autonomy_datasets_msgs.msg import ObjectListMetaInfo
 from autonomy_evaluation.evaluations.Metric import Aggregation, EVALUATED, Input, Metric, REFERENCE, Sample, Value, ValueTree
 from autonomy_evaluation.evaluations.perception.object_detection.matching import (
     CLASS_SEPARATOR,
+    ConfidenceThresholds,
     evaluated_classes,
+    KEEP_ALL,
     match_entries,
     prepared_objects,
 )
@@ -494,6 +501,229 @@ class DetectionScore(_DetectionMetric):
         return (self.config["map_weight"] * map_value + tp_scores) / (self.config["map_weight"] + len(available))
 
 
+class OperatingPoint(_DetectionMetric):
+    """Outcome of the detector operated at a confidence threshold, as the system using it receives its predictions.
+
+    The average precision integrates over all confidence thresholds and weights
+    each false positive by the recall reached at its confidence, so it hardly
+    changes with false positives of low confidence. A system using the
+    detector, however, receives every prediction above its threshold alike. At
+    the configured confidence thresholds, the matching at the TP metric
+    threshold counts the true positives (TP), the false positives (FP) and the
+    false negatives (FN), i.e. the labels no prediction matches, and from them::
+
+        precision = TP / (TP + FP)    recall = TP / (TP + FN)    F1 = 2 TP / (2 TP + FP + FN)
+
+    and the false positives per frame, i.e. per evaluated sample. The values
+    over all classes are computed from the total numbers, in which each object
+    counts once, not as mean over the classes. Unlike for the AP, the
+    predictions of a class without labels count: they are false positives.
+
+    Configuration:
+        ``confidence_threshold``: confidence below which predictions are left
+        out; by default, all published predictions count.
+        ``class_confidence_thresholds``: confidence below which the predictions
+        of each class are left out besides.
+    """
+
+    NAME = "operating_point"
+    LABEL = "F1"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "F1 score over the objects of all classes at the configured confidence thresholds."
+    SUMMARY = True
+
+    def default_config(self) -> Dict[str, Any]:
+        """Evaluate all published predictions."""
+        return ConfidenceThresholds.default_config()
+
+    def values(self) -> ValueTree:
+        """Describe the precision, the recall, the false positives per frame and the numbers they are computed from."""
+        return {
+            "precision": {"_value_": Value("Precision", None, True, "Share of the predictions that match a label.", True)},
+            "recall": {"_value_": Value("Recall", None, True, "Share of the labels that a prediction matches.", True)},
+            "fp_per_frame": {"_value_": Value("FP per frame", None, False, "False positives per evaluated sample.", True)},
+            "tp": {"_value_": Value("TP", None, None, "Number of true positives, i.e. predictions matching a label.")},
+            "fp": {"_value_": Value("FP", None, False, "Number of false positives, i.e. predictions matching no label.")},
+            "fn": {"_value_": Value("FN", None, False, "Number of false negatives, i.e. labels no prediction matches.")},
+        }
+
+    def compute_sample(self, sample: Sample) -> List[Dict[str, Any]]:
+        """Match the predictions of a sample above the confidence thresholds to its labels at the TP metric threshold.
+
+        Returns:
+            One entry per true or false positive (see ``matching.match_entries``).
+        """
+        return match_entries(sample, sample.config["tp_metric_threshold"], ConfidenceThresholds.from_config(self.config))
+
+    def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
+        """Count the true positives, false positives and false negatives in total and per class.
+
+        Returns:
+            ``{"_value_": F1, "precision", "recall", "f1", "fp_per_frame",
+            "tp", "fp", "fn"}``, each besides the first as ``{"_value_":
+            total, class: value}`` for every evaluated class with labels or
+            predictions. The precision is ``None`` without predictions, the
+            recall without labels, the F1 score without both, and the false
+            positives per frame without samples.
+        """
+        objects = aggregation.results[DetectedObjects.NAME]
+        num_frames = len(aggregation.entries)
+        confidence = ConfidenceThresholds.from_config(self.config)
+        by_class = _entries_by_evaluated_class(
+            aggregation, self.name, aggregation.config["tp_metric_threshold"], objects["class_of"], confidence
+        )
+        total = _outcome(
+            (entry["is_tp"] for record in aggregation.records(self.name) for entry in record),
+            sum(objects["label_counts"].values()),
+            num_frames,
+        )
+        of_classes = {
+            name: _outcome((entry["is_tp"] for entry in by_class.get(name, [])), objects["num_labels"].get(name, 0), num_frames)
+            for name in objects["counted_classes"]
+        }
+        return {
+            "_value_": total["f1"],
+            **{key: {"_value_": value, **{name: of_classes[name][key] for name in of_classes}} for key, value in total.items()},
+        }
+
+
+class ConfidenceSweep(_DetectionMetric):
+    """Outcome of the detector at every confidence threshold, to choose the one it is operated at.
+
+    The predictions are matched in descending order of their confidence, so
+    leaving out those below a threshold changes no other match. The matching of
+    all predictions therefore holds the outcome at every threshold, exactly as if
+    the detector had been run with it, and one run of a detector with a low
+    threshold replaces one run per threshold.
+
+    The largest F1 score weights a false positive like a false negative. It is
+    searched over all confidences of the predictions, in total for a single
+    threshold and per class for a threshold of its own. Which trade-off is
+    acceptable depends on the application; for the safety of the ego vehicle,
+    see the confidence sweep of the safety evaluation. A threshold chosen on the
+    samples it is evaluated on is optimistic, so the performance should be
+    reported on other samples than those the threshold was chosen on.
+
+    Configuration:
+        ``thresholds``: confidence thresholds the outcome over all classes is
+        reported at besides.
+    """
+
+    NAME = "confidence_sweep"
+    LABEL = "Max. F1"
+    HIGHER_IS_BETTER = True
+    DESCRIPTION = "Largest F1 score over all classes that any single confidence threshold reaches."
+
+    def default_config(self) -> Dict[str, Any]:
+        """Report the outcome in steps of 0.1."""
+        return {"thresholds": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]}
+
+    def values(self) -> ValueTree:
+        """Describe the confidence threshold of the largest F1 score."""
+        return {
+            "confidence_threshold": {
+                "_value_": Value("Best threshold", None, None, "Confidence threshold that reaches the largest F1 score.")
+            }
+        }
+
+    def compute_sample(self, sample: Sample) -> List[Dict[str, Any]]:
+        """Match all predictions of a sample to its labels at the TP metric threshold.
+
+        Returns:
+            One entry per true or false positive (see ``matching.match_entries``).
+        """
+        return match_entries(sample, sample.config["tp_metric_threshold"])
+
+    def aggregate(self, aggregation: Aggregation) -> Dict[str, Any]:
+        """Find the confidence thresholds of the largest F1 scores and report the outcome at the configured ones.
+
+        Returns:
+            ``{"_value_": largest F1, "confidence_threshold", "f1",
+            "precision", "recall", "fp_per_frame", "at_{threshold}"}``: the
+            threshold of the largest F1 score and the outcome there, each as
+            ``{"_value_": value, class: value}``, ``None`` where no prediction
+            matches; and ``{"_value_": F1, "precision", "recall",
+            "fp_per_frame"}`` over all classes at each configured threshold.
+        """
+        objects = aggregation.results[DetectedObjects.NAME]
+        num_frames = len(aggregation.entries)
+        entries = [entry for record in aggregation.records(self.name) for entry in record]
+        num_labels = sum(objects["label_counts"].values())
+        by_class = _entries_by_evaluated_class(
+            aggregation, self.name, aggregation.config["tp_metric_threshold"], objects["class_of"]
+        )
+        best = _best_outcome(entries, num_labels, num_frames)
+        best_of_classes = {
+            name: _best_outcome(by_class.get(name, []), objects["num_labels"].get(name, 0), num_frames)
+            for name in objects["counted_classes"]
+        }
+        keys = ("confidence_threshold", "f1", "precision", "recall", "fp_per_frame")
+        result: Dict[str, Any] = {
+            "_value_": best["f1"],
+            **{key: {"_value_": best[key], **{name: best_of_classes[name][key] for name in best_of_classes}} for key in keys},
+        }
+        for threshold in self.config["thresholds"]:
+            kept = (entry["is_tp"] for entry in entries if entry["confidence_score"] >= threshold)
+            outcome = _outcome(kept, num_labels, num_frames)
+            result[f"at_{threshold}"] = {
+                "_value_": outcome["f1"],
+                **{key: outcome[key] for key in ("precision", "recall", "fp_per_frame")},
+            }
+        return result
+
+
+def _outcome(is_tp: Iterable[bool], num_labels: int, num_frames: int) -> Dict[str, Optional[float]]:
+    """Compute the outcome of a detection from its true and false positives.
+
+    Args:
+        is_tp: Whether each prediction is a true positive, else it is a false one.
+        num_labels: Number of positive labels.
+        num_frames: Number of samples.
+
+    Returns:
+        ``{"precision", "recall", "f1", "fp_per_frame", "tp", "fp", "fn"}``,
+        ``None`` for a ratio without any object to compute it from.
+    """
+    outcomes = Counter(is_tp)
+    tp, fp = outcomes[True], outcomes[False]
+    fn = num_labels - tp
+    return {
+        "precision": tp / (tp + fp) if tp + fp else None,
+        "recall": tp / num_labels if num_labels else None,
+        "f1": 2 * tp / (2 * tp + fp + fn) if num_labels + fp else None,
+        "fp_per_frame": fp / num_frames if num_frames else None,
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+    }
+
+
+def _best_outcome(entries: List[Dict[str, Any]], num_labels: int, num_frames: int) -> Dict[str, Optional[float]]:
+    """Find the confidence threshold of the largest F1 score and compute the outcome there.
+
+    Args:
+        entries: True and false positives of all predictions.
+        num_labels: Number of positive labels.
+        num_frames: Number of samples.
+
+    Returns:
+        The outcome as :func:`_outcome` returns it, with the
+        ``confidence_threshold`` that reaches it, i.e. the confidence of the
+        last prediction to keep, the highest one of several equally good
+        thresholds; all ``None`` if no prediction matches a label.
+    """
+    ordered = sorted(entries, key=lambda entry: -entry["confidence_score"])
+    confidences = np.array([entry["confidence_score"] for entry in ordered])
+    is_tp = np.array([entry["is_tp"] for entry in ordered], dtype=bool)
+    if not is_tp.any():
+        return {key: None for key in ("confidence_threshold", *_outcome([], num_labels, num_frames))}
+    # a threshold keeps all predictions of the same confidence, so it only lies after the last one of them
+    is_last = np.append(confidences[1:] != confidences[:-1], True)
+    f1 = np.where(is_last, 2.0 * np.cumsum(is_tp) / (np.arange(1, len(ordered) + 1) + num_labels), 0.0)
+    best = int(np.argmax(f1))
+    return {"confidence_threshold": float(confidences[best]), **_outcome(is_tp[: best + 1].tolist(), num_labels, num_frames)}
+
+
 def _counts_by_evaluated_class(counts: Dict[str, int], class_of: Dict[str, str]) -> Dict[str, int]:
     """Attribute counts of objects to the evaluated classes they belong to.
 
@@ -516,14 +746,18 @@ def _counts_by_evaluated_class(counts: Dict[str, int], class_of: Dict[str, str])
 
 
 def _entries_by_evaluated_class(
-    aggregation: Aggregation, metric: str, threshold: float, class_of: Dict[str, str]
+    aggregation: Aggregation,
+    metric: str,
+    threshold: float,
+    class_of: Dict[str, str],
+    confidence: ConfidenceThresholds = KEEP_ALL,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Gather the entries of the aggregated samples at a threshold by evaluated class.
 
     A true positive belongs to the evaluated class of its label, which also
     holds its classes. A false positive counts against the evaluated class
-    of each of its classes. The entries at a threshold are the same for all
-    metrics, so they are gathered once per threshold.
+    of each of its classes. The entries at a threshold and confidence are the
+    same for all metrics, so they are gathered once per threshold and confidence.
 
     Args:
         aggregation: Aggregated samples.
@@ -531,6 +765,7 @@ def _entries_by_evaluated_class(
             the threshold, either directly or by threshold.
         threshold: BEV center distance threshold of the entries.
         class_of: Class name to the name of its evaluated class.
+        confidence: Confidences below which the entries leave predictions out.
 
     Returns:
         ``evaluated class → [entry]``, in sample order.
@@ -545,4 +780,4 @@ def _entries_by_evaluated_class(
                     by_class.setdefault(name, []).append(entry)
         return by_class
 
-    return aggregation.memo(("entries_by_class", threshold), gather)
+    return aggregation.memo(("entries_by_class", threshold, confidence), gather)
