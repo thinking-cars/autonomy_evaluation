@@ -133,7 +133,7 @@ Each proposition holds from a sample until the next one, as usual for a sampled 
 | `□□□□□■■■■■■■■■■■■■■■` | 75 % | none: perceived after 0.5 s, just in time |
 | `■■■■■■□□□□□□■■■■■■■■` | 70 % | one of 0.6 s |
 
-Objects are followed over the samples by the IDs of their labels, ghosts by their motion over ground. The longest error is reported, too; `τ` less its duration is the robustness of the requirement in STL ([Fainekos and Pappas, 2009][fainekos2009]).
+Objects are followed over the samples by the IDs of their labels, ghosts by their motion over ground. The longest error is reported, too: it is the smallest `τ` the requirement holds for on the evaluated samples, i.e. its tightest parameter ([Asarin et al., 2012][asarin2012]), so `τ` less its duration is the margin in seconds, negative if the requirement is violated. The time robustness of STL ([Donzé and Maler, 2010][donze2010]) is at most as large, as it also shrinks if only short interruptions separate the errors.
 
 **Choosing `temporal_tolerance`**: take the longer one of the time the tracking keeps an object it no longer detects and the time it takes to confirm a new one. The tolerance is no free allowance, as it is added to the reaction time: the more is tolerated, the larger the safety zone and the more objects have to be perceived.
 
@@ -248,11 +248,12 @@ The zone is thus 1.2 to 1.7 times as large as needed at most, and complete, whil
 
 ## References
 
+- [Asarin et al. (2012)][asarin2012]: Parametric Identification of Temporal Properties. Runtime Verification 2011, LNCS 7186, pp. 147–160.
 - [Certad et al. (2023)][certad2023]: Extraction of Road Users' Behavior From Realistic Data According to Assumptions in Safety-Related Models for Automated Driving Systems. arXiv 2307.16530.
 - [Clopper and Pearson (1934)][clopper1934]: The Use of Confidence or Fiducial Limits Illustrated in the Case of the Binomial. Biometrika 26(4).
 - [Deng et al. (2021)][deng2021]: Revisiting 3D Object Detection From an Egocentric Perspective. NeurIPS 2021.
 - [Dokhanchi et al. (2018)][dokhanchi2018]: Evaluating Perception Systems for Autonomous Driving Using Quality Temporal Logic. Runtime Verification 2018, LNCS 11237, pp. 409–416.
-- [Fainekos and Pappas (2009)][fainekos2009]: Robustness of Temporal Logic Specifications for Continuous-Time Signals. Theoretical Computer Science 410(42).
+- [Donzé and Maler (2010)][donze2010]: Robust Satisfaction of Temporal Logic over Real-Valued Signals. FORMATS 2010, LNCS 6246.
 - [Garwood (1936)][garwood1936]: Fiducial Limits for the Poisson Distribution. Biometrika 28(3/4).
 - [Hanley and Lippman-Hand (1983)][hanley1983]: If Nothing Goes Wrong, Is Everything All Right? JAMA 249(13).
 - [Hekmatnejad et al. (2024)][hekmatnejad2024]: Formalizing and Evaluating Requirements of Perception Systems for Automated Vehicles Using Spatio-Temporal Perception Logic. The International Journal of Robotics Research 43(2).
@@ -268,11 +269,12 @@ The zone is thus 1.2 to 1.7 times as large as needed at most, and complete, whil
 - [Topan et al. (2022)][topan2022]: Interaction-Dynamics-Aware Perception Zones for Obstacle Detection Safety Evaluation. IEEE Intelligent Vehicles Symposium 2022.
 - [Topan et al. (2023)][topan2023]: Refining Obstacle Perception Safety Zones via Maneuver-Based Decomposition. IEEE Intelligent Vehicles Symposium 2023.
 
+[asarin2012]: https://doi.org/10.1007/978-3-642-29860-8_12
 [certad2023]: https://arxiv.org/abs/2307.16530
 [clopper1934]: https://doi.org/10.1093/biomet/26.4.404
 [deng2021]: https://arxiv.org/abs/2112.07787
 [dokhanchi2018]: https://doi.org/10.1007/978-3-030-03769-7
-[fainekos2009]: https://doi.org/10.1016/j.tcs.2009.06.021
+[donze2010]: https://doi.org/10.1007/978-3-642-15297-9_9
 [garwood1936]: https://doi.org/10.1093/biomet/28.3-4.437
 [halos]: https://docs.nvidia.com/halos-safe/technical-brief/our-architecture
 [hanley1983]: https://doi.org/10.1001/jama.1983.03330370053031

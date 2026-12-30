@@ -19,8 +19,9 @@ sampling period after the last sample of the sequence. The times at which ``p``
 holds then form episodes (:func:`episodes`), and the requirement is violated once
 per episode that lasts longer than ``T`` (:func:`persisting`). A gap in the
 samples prolongs the episode before it, as nothing shows that ``p`` ceased to
-hold. The robustness of the requirement, i.e. by how many seconds it is satisfied
-or, if negative, violated, is ``T`` less the duration of the longest episode.
+hold. The longest episode is the smallest ``T`` the requirement holds for, so ``T``
+less its duration is the margin in seconds by which the requirement is satisfied
+or, if negative, violated.
 """
 
 from __future__ import annotations
