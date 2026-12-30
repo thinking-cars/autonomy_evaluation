@@ -1,6 +1,6 @@
 # Safety of a 3D Object Detection
 
-The evaluation [`object_detection_safety`](IMPLEMENTATION.md#3d-object-detection-safety) rates what the errors of a 3D object detection mean for the vehicle that relies on it, e.g. a level 4 automated driving system in its deployment. This document explains the method: the reasoning behind each step, the assumptions and their sources, how it was validated, and what its results do not show. The metrics, the configuration and the topics are listed in [IMPLEMENTATION.md](IMPLEMENTATION.md#3d-object-detection-safety).
+The evaluation [`object_detection_safety`](IMPLEMENTATION.md#3d-object-detection-safety) rates what the errors of a 3D object detection mean for the vehicle that relies on it, e.g. a level 4 automated driving system in its deployment. This document explains the method: the reasoning behind each step, the assumptions and their sources, how it was validated, what its results do not show, and how it relates to other recent work. The metrics, the configuration and the topics are listed in [IMPLEMENTATION.md](IMPLEMENTATION.md#3d-object-detection-safety).
 
 | Question | Answer of the evaluation | Based on |
 | --- | --- | --- |
@@ -30,9 +30,9 @@ Assume that
 
 Then **the ego vehicle comes to a stop before it collides with an object that enters its safety zone.** The zone is computed for a response that starts `reaction_time + temporal_tolerance` late. Until the object enters it, such a late response is still in time, and by the third assumption the object is perceived at most `temporal_tolerance` later.
 
-The evaluation checks the third assumption on the evaluated samples and tells how much they show. The first two have to be justified for the operational design domain (ODD) and the vehicle. The result is thus evidence on the perception within a safety argument, e.g. one following ISO 21448 (safety of the intended functionality), ISO/PAS 8800 or UL 4600. It neither shows that the system is safe nor replaces such an argument, see [Limitations](#limitations).
+The evaluation checks the third assumption on the evaluated samples and tells how much they show. The first two have to be justified for the operational design domain (ODD) and the vehicle. The result is thus evidence on the perception within a safety argument, e.g. one following [ISO/TS 5083][iso5083] (design, verification and validation of level 3 and 4 systems), ISO 21448 (safety of the intended functionality), ISO/PAS 8800 or UL 4600. It neither shows that the system is safe nor replaces such an argument, see [Limitations](#limitations).
 
-The approach resembles the one NVIDIA describes for [Halos SAFE][halos], which refers to the same safety zone to decide which obstacles are relevant, states requirements on the perception as failures per hour, and has flagged events reviewed by hand.
+The approach resembles the one NVIDIA describes for [Halos SAFE][halos], which refers to the same safety zone to decide which obstacles are relevant, states requirements on the perception as failures per hour, and has flagged events reviewed by hand. Other recent approaches are compared under [Related work](#related-work).
 
 ## Which objects matter: the safety zone
 
@@ -149,7 +149,7 @@ An evaluation without any error shows little if it was short. Each rate therefor
 | 1 per 100 hours | 300 h |
 | 1 per 10,000 hours | 30,000 h |
 
-An error-free run over the validation set of nuScenes, 150 scenes of 20 s, only shows a rate below 3.6 per hour. A benchmark dataset can thus reveal errors and compare detectors, but a low rate can only be shown on long recordings of the deployment. The bound holds for conditions like the evaluated ones, and if errors occur independently of each other. The evaluation therefore counts an error once, however many samples it lasts for.
+An error-free run over the validation set of nuScenes, 150 scenes of 20 s, only shows a rate below 3.6 per hour. A benchmark dataset can thus reveal errors and compare detectors, but a low rate of a single detector can only be shown on long recordings of the deployment. The bound holds for conditions like the evaluated ones, and if errors occur independently of each other. The evaluation therefore counts an error once, however many samples it lasts for. A system of redundant sensors can get by with less data if each sensor is evaluated on its own and the common causes of their failures are modeled ([Werling et al., 2025][werling2025]).
 
 The share of the objects perceived in time comes with the lower bound of [Clopper and Pearson (1934)][clopper1934]. It is counted per object, as the samples of an object depend on each other.
 
@@ -213,7 +213,7 @@ The zone is thus 1.2 to 1.7 times as large as needed at most, and complete, whil
 
 **Sweep.** The outcome at each threshold is tested to equal a separate run at that threshold.
 
-**Not validated yet** is how well the metrics predict the safety of the whole system. An experiment that tells would run detectors of a similar AP but different persistent misses in closed loop and compare the [criticality](IMPLEMENTATION.md#criticality) they lead to.
+**Not validated yet** is how well the metrics predict the safety of the whole system. An experiment that tells would run detectors of a similar AP but different persistent misses in closed loop and compare the [criticality](IMPLEMENTATION.md#criticality) they lead to; [Liao et al. (2024)][liao2024] relate their measure to collisions in a similar way. The evaluation has also only been run on synthetic drives so far, not on a real detector.
 
 ## Checklist
 
@@ -241,26 +241,49 @@ The zone is thus 1.2 to 1.7 times as large as needed at most, and complete, whil
 - **Unlabeled obstacles**, e.g. lost cargo, cannot be missed, and a prediction on one counts as a ghost. The labels should hold every kind of obstacle the detector reports.
 - **The road is not considered.** A pedestrian behind a wall or a car on the other side of a guard rail is critical, too. This makes the evaluation stricter than necessary.
 - **Collisions after the ego vehicle has stopped**, and those the ego vehicle causes by braking, are not covered.
+- **The severity of an error** is not rated: an object is critical or not, however hard the ego vehicle has to brake because of the error.
 - **Errors of the state** only show as far as `as_critical` and `distance_error` tell.
 - **The response of the system** to a perceived object is assumed, not evaluated. The [driving behavior](IMPLEMENTATION.md#driving-behavior) evaluations rate it in closed loop.
 - **Articulated vehicles** do not move as the single-track model describes; the trailer of a truck may swing out farther.
 - **The labels limit the result**: without velocities, more objects are critical than necessary, and without persistent IDs, no duration can be told, see the [datasets](IMPLEMENTATION.md#3d-object-detection-safety).
 
+## Related work
+
+Recent work on the evaluation and validation of perception that is not implemented here, and what it means for this evaluation:
+
+| Work | Contribution | For this evaluation |
+| --- | --- | --- |
+| [Kaul et al. (2026)][kaul2026], CARIAD and University of Freiburg | **Severity**: rates an error by the braking or steering it demands. Their reachability test over 5 s lets 98 % of the missed objects pass, while 65 to 93 % of the errors stay below the thresholds they choose for the effort. | The safety zone tells whether an error matters, not how much. How many errors it sorts out on real recordings has not been measured yet. |
+| [Liao et al. (2024)][liao2024], DENSO, TU Munich and others | **Coverage**: a predicted box has to cover the object as seen from the ego vehicle and must not be farther away. In simulated valet parking with crossing pedestrians and 12 variants of a camera-based detector, the collision rate correlated most with the mean of this measure and the nuScenes detection score (0.93), less with the score alone (0.81) and the mAP (0.70). [Liao et al. (2026)][liao2026] extend the idea to cooperative and end-to-end driving. | `distance_error` rates the distance, not whether the box covers the object. The experiment is a template for the [validation](#validation) that is missing here. |
+| [Jiang et al. (2026)][jiang2026], Virginia Tech | **Range**: the farthest distance at which detections are reliable, i.e. their score exceeds a threshold with a given probability. Shown for camera images in clear weather and in rain, by day and at night. | No metric here tells this distance. It could be compared with the reach of the safety zone. |
+| [Nascimento et al. (2026)][nascimento2026], University of São Paulo and others | **Injected errors**: in 18,356 simulated drives over an intersection, about half of them with errors of the perception, missed objects raised the odds of a collision by a factor of 5.2 and phantoms by 2.2, permanent errors by 3.9 and intermittent ones by 2.3. | Supports rating misses and ghosts apart, and by their duration. The errors found by this evaluation could be injected in the same way. |
+| [Gamerdinger et al. (2025)][gamerdinger2025], University of Tübingen | **Accidents**: compares on 159 simulated accidents how often criticality metrics rate the opponent as critical beforehand. Recommends combining metrics, or rating from the view of both vehicles. | The same test would show whether the safety zone holds each opponent in time. |
+| [Werling et al. (2025)][werling2025], BMW, exida, Eracons and TU Munich | **Redundancy**: safety framework behind BMW's first level 3 system. Estimates the errors of each sensor channel including their uncertainty, and simulates the residual risk of the whole system, including common causes of failure. In their example of three sensors that fail independently, this takes about a hundredth of the data of a black-box test. | Each channel can be evaluated on its own, but not whether several fail together. |
+| [Betschinske et al. (2025)][betschinske2025], TU Darmstadt and Continental | **Test effort**: reviews approaches to shorten the field tests that show the residual risk, planned by the same Poisson test as the [bounds](#how-much-the-evidence-shows-confidence-bounds) here. None of the approaches can replace field tests entirely. | Supports the need for long recordings. Sequential testing, one of these approaches, is not implemented. |
+
 ## References
 
 - [Asarin et al. (2012)][asarin2012]: Parametric Identification of Temporal Properties. Runtime Verification 2011, LNCS 7186, pp. 147–160.
+- [Betschinske et al. (2025)][betschinske2025]: Towards More Efficient Quantitative Safety Validation of Residual Risk for Assisted and Automated Driving. arXiv 2506.10363.
 - [Certad et al. (2023)][certad2023]: Extraction of Road Users' Behavior From Realistic Data According to Assumptions in Safety-Related Models for Automated Driving Systems. arXiv 2307.16530.
 - [Clopper and Pearson (1934)][clopper1934]: The Use of Confidence or Fiducial Limits Illustrated in the Case of the Binomial. Biometrika 26(4).
 - [Deng et al. (2021)][deng2021]: Revisiting 3D Object Detection From an Egocentric Perspective. NeurIPS 2021.
 - [Dokhanchi et al. (2018)][dokhanchi2018]: Evaluating Perception Systems for Autonomous Driving Using Quality Temporal Logic. Runtime Verification 2018, LNCS 11237, pp. 409–416.
 - [Donzé and Maler (2010)][donze2010]: Robust Satisfaction of Temporal Logic over Real-Valued Signals. FORMATS 2010, LNCS 6246.
+- [Gamerdinger et al. (2025)][gamerdinger2025]: Criticality Metrics for Relevance Classification in Safety Evaluation of Object Detection in Automated Driving. IEEE ICVES 2025, arXiv 2512.15181.
 - [Garwood (1936)][garwood1936]: Fiducial Limits for the Poisson Distribution. Biometrika 28(3/4).
 - [Hanley and Lippman-Hand (1983)][hanley1983]: If Nothing Goes Wrong, Is Everything All Right? JAMA 249(13).
 - [Hekmatnejad et al. (2024)][hekmatnejad2024]: Formalizing and Evaluating Requirements of Perception Systems for Automated Vehicles Using Spatio-Temporal Perception Logic. The International Journal of Robotics Research 43(2).
 - [Hoss (2024)][hoss2024]: Checklist to Define the Identification of TP, FP, and FN Object Detections in Automated Driving. arXiv 2308.07106.
 - [IEEE 2846-2022][ieee2846]: Assumptions in Safety-Related Models for Automated Driving Systems.
+- [ISO/TS 5083:2025][iso5083]: Road Vehicles – Safety for Automated Driving Systems – Design, Verification and Validation.
+- [Jiang et al. (2026)][jiang2026]: Perception Characteristics Distance: Measuring Stability and Robustness of Perception System in Dynamic Conditions under a Certain Decision Rule. CVPR 2026, arXiv 2506.09217.
+- [Kaul et al. (2026)][kaul2026]: Effort-Based Criticality Metrics for Evaluating 3D Perception Errors in Autonomous Driving. arXiv 2603.28029.
 - [Koschi and Althoff (2020)][koschi2020]: Set-Based Prediction of Traffic Participants Considering Occlusions and Traffic Rules. IEEE Transactions on Intelligent Vehicles.
+- [Liao et al. (2024)][liao2024]: USC: Uncompromising Spatial Constraints for Safety-Oriented 3D Object Detectors in Autonomous Driving. IEEE ITSC 2024, arXiv 2209.10368.
+- [Liao et al. (2026)][liao2026]: Safety-Aligned 3D Object Detection: Single-Vehicle, Cooperative, and End-to-End Perspectives. arXiv 2604.03325.
 - [Maler and Nickovic (2004)][maler2004]: Monitoring Temporal Properties of Continuous Signals. FORMATS/FTRTFT 2004.
+- [Nascimento et al. (2026)][nascimento2026]: Injecting Hallucinations in Autonomous Vehicles: A Component-Agnostic Safety Evaluation Framework. IEEE Access, arXiv 2510.07749.
 - [Neyman and Pearson (1933)][neyman1933]: On the Problem of the Most Efficient Tests of Statistical Hypotheses. Philosophical Transactions of the Royal Society A 231.
 - [NVIDIA Halos SAFE][halos]: Technical brief, architecture.
 - [Oboril et al. (2022)][oboril2022]: MTBF Model for AVs – From Perception Errors to Vehicle-Level Failures. arXiv 2205.02621.
@@ -268,24 +291,34 @@ The zone is thus 1.2 to 1.7 times as large as needed at most, and complete, whil
 - [Schreier et al. (2023)][schreier2023]: On Offline Evaluation of 3D Object Detection for Autonomous Driving. ICCV Workshops 2023.
 - [Topan et al. (2022)][topan2022]: Interaction-Dynamics-Aware Perception Zones for Obstacle Detection Safety Evaluation. IEEE Intelligent Vehicles Symposium 2022.
 - [Topan et al. (2023)][topan2023]: Refining Obstacle Perception Safety Zones via Maneuver-Based Decomposition. IEEE Intelligent Vehicles Symposium 2023.
+- [Werling et al. (2025)][werling2025]: Safety Integrity Framework for Automated Driving. arXiv 2503.20544.
 
 [asarin2012]: https://doi.org/10.1007/978-3-642-29860-8_12
+[betschinske2025]: https://arxiv.org/abs/2506.10363
 [certad2023]: https://arxiv.org/abs/2307.16530
 [clopper1934]: https://doi.org/10.1093/biomet/26.4.404
 [deng2021]: https://arxiv.org/abs/2112.07787
 [dokhanchi2018]: https://doi.org/10.1007/978-3-030-03769-7
 [donze2010]: https://doi.org/10.1007/978-3-642-15297-9_9
+[gamerdinger2025]: https://arxiv.org/abs/2512.15181
 [garwood1936]: https://doi.org/10.1093/biomet/28.3-4.437
 [halos]: https://docs.nvidia.com/halos-safe/technical-brief/our-architecture
 [hanley1983]: https://doi.org/10.1001/jama.1983.03330370053031
 [hekmatnejad2024]: https://doi.org/10.1177/02783649231223546
 [hoss2024]: https://arxiv.org/abs/2308.07106
 [ieee2846]: https://standards.ieee.org/ieee/2846/10831/
+[iso5083]: https://www.iso.org/standard/81920.html
+[jiang2026]: https://arxiv.org/abs/2506.09217
+[kaul2026]: https://arxiv.org/abs/2603.28029
 [koschi2020]: https://doi.org/10.1109/TIV.2020.3017385
+[liao2024]: https://doi.org/10.1109/ITSC58415.2024.10919937
+[liao2026]: https://arxiv.org/abs/2604.03325
 [maler2004]: https://doi.org/10.1007/978-3-540-30206-3_12
+[nascimento2026]: https://arxiv.org/abs/2510.07749
 [neyman1933]: https://doi.org/10.1098/rsta.1933.0009
 [oboril2022]: https://arxiv.org/abs/2205.02621
 [oksuz2018]: https://arxiv.org/abs/1807.01696
 [schreier2023]: https://doi.org/10.1109/ICCVW60793.2023.00441
 [topan2022]: https://doi.org/10.1109/IV51971.2022.9827409
 [topan2023]: https://doi.org/10.1109/IV55152.2023.10186702
+[werling2025]: https://arxiv.org/abs/2503.20544
