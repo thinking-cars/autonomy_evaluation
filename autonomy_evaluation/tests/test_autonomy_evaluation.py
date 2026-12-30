@@ -322,6 +322,10 @@ def _evaluating_node(requests_samples: bool, handlers: list = None) -> SimpleNam
         num_evaluated_samples=0,
         num_recorded_samples={handler.name: 0 for handler in handlers},
         num_skipped_samples={handler.name: 0 for handler in handlers},
+        skip_reasons={handler.name: {} for handler in handlers},
+        evaluation_input_definitions={},
+        evaluation_synchronizers={},
+        sample_info_matcher=None,
         scenes_awaiting_sample=deque(),
         samples_awaiting_scene=deque(),
         samples_of_current_scene=[],
@@ -533,6 +537,7 @@ def _advancing_node(service_ready: bool, dataset_available: bool = True, publish
         dataset_unavailable_since=None,
         sample_request_client=_FakeRequestClient(ready=service_ready),
         sample_request_service="/datasets/request_samples",
+        sample_info_subscription=None,
         actions=[],
         get_logger=lambda logger=_FakeLogger(): logger,
     )
@@ -735,10 +740,11 @@ class TestStaticInputs:
         assert node.static_input_sources == {}
         assert AutonomyEvaluation.static_messages(node) == {"map": None}
 
-    def test_required_map_needs_a_map_server(self):
-        """A metric that needs a map cannot be computed without one."""
-        with pytest.raises(SystemExit):
-            AutonomyEvaluation.setup_static_inputs(self._node(map_server=""), {"map": Input(Lanelet2Map, CONTEXT, static=True)})
+    def test_required_map_is_unavailable_without_stopping_other_evaluations(self):
+        """Per-evaluation input validation skips the map-dependent evaluation only."""
+        node = self._node(map_server="")
+        AutonomyEvaluation.setup_static_inputs(node, {"map": Input(Lanelet2Map, CONTEXT, static=True)})
+        assert AutonomyEvaluation.static_messages(node) == {"map": None}
 
     def test_rejects_a_static_input_the_node_cannot_provide(self):
         """The node provides maps only."""
@@ -772,6 +778,8 @@ class TestReceiveMessage:
         received: list = []
         node = SimpleNamespace(
             message_synchronizer=SimpleNamespace(add=lambda name, message, stamp: received.append((name, message, stamp))),
+            evaluation_synchronizers={},
+            sample_info_matcher=None,
             get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(seconds_nanoseconds=lambda: now)),
         )
         return node, received
@@ -874,6 +882,7 @@ def _node(
         request_timer=SimpleNamespace(cancel=lambda: None),
         separates_scenes=False,
         num_skipped_samples={handler.name: 0 for handler in handlers},
+        skip_reasons={handler.name: {} for handler in handlers},
         get_logger=lambda logger=_FakeLogger(): logger,
     )
     node.report_results = partial(AutonomyEvaluation.report_results, node)

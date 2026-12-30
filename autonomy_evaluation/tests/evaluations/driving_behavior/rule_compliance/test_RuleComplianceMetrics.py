@@ -167,11 +167,11 @@ class TestSpeedLimit:
 class TestRuleComplianceSelection:
     """Tests selecting the rule compliance metrics."""
 
-    def test_reads_the_ego_vehicle_and_the_optional_map_only(self):
+    def test_reads_the_ego_vehicle_and_the_required_map_only(self):
         """The rules are checked against the map, without other road users."""
         evaluation = RuleCompliance()
 
         inputs = evaluation.inputs()
 
         assert {name: declared.role for name, declared in inputs.items()} == {"ego_data": "evaluated", "map": "context"}
-        assert inputs["map"].optional
+        assert not inputs["map"].optional
