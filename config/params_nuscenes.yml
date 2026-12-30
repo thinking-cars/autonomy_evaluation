@@ -10,7 +10,7 @@
 
     # topics to publish, as patterns of topic names; '*' matches any characters including '/', and a
     # pattern also matches the topics below the namespace it names, e.g. 'camera_*' or 'object_list/lidar_01'
-    include_topics: ["tf*", "ego_data", "lidar_01", "object_list"]
+    include_topics: ["tf*", "ego_data", "lidar_01", "object_list/lidar_01"]
     exclude_topics: []
 
     publish_lanelet2_map: true
